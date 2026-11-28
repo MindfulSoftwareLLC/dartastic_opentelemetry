@@ -1,23 +1,16 @@
 // Copyright The OpenTelemetry Authors
 // SPDX-License-Identifier: Apache-2.0
 
-// This is a stub implementation for non-web platforms
-// It doesn't import dart:js_interop
+import 'package:dartastic_opentelemetry_api/dartastic_opentelemetry_api.dart';
+
 import 'resource.dart';
 import 'resource_detector.dart';
 
-/// Stub implementation of the WebResourceDetector for non-web platforms.
-///
-/// This implementation is a placeholder that throws an error if used,
-/// ensuring that the web-specific detector is only used in web environments.
-///
-/// This is part of Dart's conditional import/export pattern for
-/// platform-specific code.
+/// Returns an empty resource on platforms without a browser.
 class WebResourceDetector implements ResourceDetector {
   @override
   Future<Resource> detect() async {
-    throw UnsupportedError(
-      'WebResourceDetector is only available on web platforms',
-    );
+    OTelLog.warn('WebResourceDetector requires a browser.');
+    return Resource.empty;
   }
 }

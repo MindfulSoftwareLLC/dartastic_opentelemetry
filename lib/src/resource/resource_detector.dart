@@ -49,8 +49,10 @@ class EnvVarResourceDetector implements ResourceDetector {
 
   @override
   Future<Resource> detect() async {
-    if (OTelFactory.otelFactory == null) {
-      throw StateError('OTel initialize must be called first.');
+    final factory = OTelFactory.otelFactory;
+    if (factory == null || factory.isAPIFactory) {
+      OTelLog.warn('EnvVarResourceDetector requires SDK initialization.');
+      return Resource.empty;
     }
 
     //TODO - OTEL_RESOURCE_ATTRIBUTES?
@@ -62,8 +64,7 @@ class EnvVarResourceDetector implements ResourceDetector {
     }
 
     final attributes = OTelEnv.parseResourceAttributesString(resourceAttrs);
-    return ResourceCreate.create(
-        OTelFactory.otelFactory!.attributesFromMap(attributes));
+    return ResourceCreate.create(factory.attributesFromMap(attributes));
   }
 }
 
@@ -84,8 +85,10 @@ class CompositeResourceDetector implements ResourceDetector {
 
   @override
   Future<Resource> detect() async {
-    if (OTelFactory.otelFactory == null) {
-      throw StateError('OTel initialize must be called first.');
+    final factory = OTelFactory.otelFactory;
+    if (factory == null || factory.isAPIFactory) {
+      OTelLog.warn('CompositeResourceDetector requires SDK initialization.');
+      return Resource.empty;
     }
     var result = Resource.empty;
 

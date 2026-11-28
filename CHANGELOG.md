@@ -21,6 +21,14 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [1.1.0-beta.18-wip]
 
+### Fixed
+
+- Resource detectors warn and return empty resources before SDK initialization or on unsupported platforms,
+  following the `error-handling.md` MUST NOT throw requirement
+  ([#326](https://github.com/MindfulSoftwareLLC/dartastic_opentelemetry/pull/326)).
+- Preserve host and OS attributes when hostname lookup fails, and use `darwin` for Apple OS types
+  ([#326](https://github.com/MindfulSoftwareLLC/dartastic_opentelemetry/pull/326)).
+
 ## [1.1.0-beta.17] - 2026-10-11
 
 The spec-compliance issues this release closes ([#106](https://github.com/MindfulSoftwareLLC/dartastic_opentelemetry/issues/106), 

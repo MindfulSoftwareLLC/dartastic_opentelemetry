@@ -13,6 +13,16 @@ import 'package:dartastic_opentelemetry/dartastic_opentelemetry.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test('browser detectors return empty resources when unavailable', () async {
+    await OTel.reset();
+    addTearDown(OTel.reset);
+
+    expect((await WebResourceDetector().detect()).attributes.toMap(), isEmpty);
+    expect((await HostResourceDetector().detect()).attributes.toMap(), isEmpty);
+    expect(
+        (await ProcessResourceDetector().detect()).attributes.toMap(), isEmpty);
+  });
+
   group('WebResourceDetector (issue #190)', () {
     setUp(() async {
       await OTel.reset();
