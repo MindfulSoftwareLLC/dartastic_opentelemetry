@@ -4,6 +4,8 @@
 import 'dart:io' as io;
 
 import 'package:dartastic_opentelemetry/dartastic_opentelemetry.dart';
+import 'package:dartastic_opentelemetry/src/resource/native_detectors_io.dart'
+    as native;
 import 'package:dartastic_opentelemetry/src/resource/resource.dart';
 import 'package:test/test.dart';
 
@@ -150,6 +152,28 @@ void main() {
         expect(hostName, equals(io.Platform.localHostname));
       });
 
+      test('hostname failure preserves independent attributes', () async {
+        final detector = native.HostResourceDetector.withHostnameLookup(
+          () => throw const io.OSError('Hostname unavailable'),
+        );
+        final resource = await CompositeResourceDetector([detector]).detect();
+        final attributes = resource.attributes.toMap();
+
+        expect(
+            attributes.keys,
+            unorderedEquals([
+              'host.arch',
+              'os.name',
+              'os.version',
+              'os.type',
+            ]));
+        expect(attributes['host.arch']?.value, isNotEmpty);
+        expect(attributes['os.name']?.value, io.Platform.operatingSystem);
+        expect(attributes['os.version']?.value,
+            io.Platform.operatingSystemVersion);
+        expect(attributes['os.type']?.value, isNotEmpty);
+      });
+
       test('detect() includes os.type matching the current platform', () async {
         final detector = HostResourceDetector();
         final resource = await detector.detect();
@@ -163,11 +187,11 @@ void main() {
         } else if (io.Platform.isWindows) {
           expect(osType, equals('windows'));
         } else if (io.Platform.isMacOS) {
-          expect(osType, equals('macos'));
+          expect(osType, equals('darwin'));
         } else if (io.Platform.isAndroid) {
           expect(osType, equals('android'));
         } else if (io.Platform.isIOS) {
-          expect(osType, equals('ios'));
+          expect(osType, equals('darwin'));
         }
       });
 
@@ -348,50 +372,38 @@ void main() {
     });
 
     // ---------------------------------------------------------------
-    // CompositeResourceDetector - OTel not initialized
+    // Detection without SDK initialization
     // ---------------------------------------------------------------
-    group('CompositeResourceDetector without OTel initialized', () {
-      test('detect() throws when OTel has not been initialized', () async {
-        await OTel.shutdown();
-        await OTel.reset();
-
-        final composite = CompositeResourceDetector([]);
-        expect(composite.detect, throwsA(isA<StateError>()));
+    test('detectors warn and return empty resources before initialization',
+        () async {
+      await OTel.reset();
+      final previousLogFunction = OTelLog.logFunction;
+      final previousLogLevel = OTelLog.currentLevel;
+      addTearDown(() {
+        OTelLog.logFunction = previousLogFunction;
+        OTelLog.currentLevel = previousLogLevel;
       });
+      final warnings = <String>[];
+      OTelLog.logFunction = warnings.add;
+      OTelLog.currentLevel = LogLevel.warn;
 
-      test(
-        'ProcessResourceDetector detect() throws when OTel not initialized',
-        () async {
-          await OTel.shutdown();
-          await OTel.reset();
-
-          final detector = ProcessResourceDetector();
-          expect(detector.detect, throwsA(isA<StateError>()));
-        },
-      );
-
-      test(
-        'HostResourceDetector detect() throws when OTel not initialized',
-        () async {
-          await OTel.shutdown();
-          await OTel.reset();
-
-          final detector = HostResourceDetector();
-          expect(detector.detect, throwsA(isA<StateError>()));
-        },
-      );
-
-      test(
-        'EnvVarResourceDetector detect() throws when OTel not initialized',
-        () async {
-          await OTel.shutdown();
-          await OTel.reset();
-
-          final detector = EnvVarResourceDetector();
-          // Even though env var is not set, the factory null check happens first.
-          expect(detector.detect, throwsA(isA<StateError>()));
-        },
-      );
+      for (final detector in [
+        PlatformResourceDetector.create(),
+        EnvVarResourceDetector(),
+        ProcessResourceDetector(),
+        HostResourceDetector(),
+        WebResourceDetector(),
+      ]) {
+        final resource = await detector.detect();
+        expect(resource.attributes.toMap(), isEmpty);
+      }
+      expect(warnings, [
+        contains('[WARN] CompositeResourceDetector'),
+        contains('[WARN] EnvVarResourceDetector'),
+        contains('[WARN] ProcessResourceDetector'),
+        contains('[WARN] HostResourceDetector'),
+        contains('[WARN] WebResourceDetector'),
+      ]);
     });
 
     // ---------------------------------------------------------------
@@ -408,14 +420,11 @@ void main() {
         expect(detector, isA<CompositeResourceDetector>());
       });
 
-      test('create() result can detect resources', () async {
-        final detector = PlatformResourceDetector.create();
-        final resource = await detector.detect();
+      test('SDK initialization includes native resources by default', () async {
+        await OTel.reset();
+        await OTel.initialize(serviceName: 'platform-detector-test');
+        final attrs = OTel.defaultResource!.attributes.toMap();
 
-        expect(resource, isNotNull);
-        final attrs = resource.attributes.toMap();
-
-        // On native platforms, should have process and host info.
         expect(attrs['process.runtime.name']?.value, equals('dart'));
         expect(attrs['host.name']?.value, isNotEmpty);
       });

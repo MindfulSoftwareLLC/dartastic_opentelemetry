@@ -474,10 +474,9 @@ void main() {
 
       final attrs = resource.attributes.toList();
       final osType = attrs.where((a) => a.key == 'os.type').toList();
-      // Running on macOS, so os.type should be 'macos'
       if (Platform.isMacOS) {
         expect(osType, isNotEmpty);
-        expect(osType.first.value.toString(), contains('macos'));
+        expect(osType.first.value.toString(), equals('darwin'));
       }
     });
 

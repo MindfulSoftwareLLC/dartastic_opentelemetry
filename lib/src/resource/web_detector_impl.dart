@@ -91,8 +91,10 @@ bool isMobileBrowser(String userAgent, int? maxTouchPoints) =>
 class WebResourceDetector implements ResourceDetector {
   @override
   Future<Resource> detect() async {
-    if (OTelFactory.otelFactory == null) {
-      throw StateError('OTel initialize must be called first.');
+    final factory = OTelFactory.otelFactory;
+    if (factory == null || factory.isAPIFactory) {
+      OTelLog.warn('WebResourceDetector requires SDK initialization.');
+      return Resource.empty;
     }
 
     // Use JS interop to safely get navigator properties
@@ -159,7 +161,7 @@ class WebResourceDetector implements ResourceDetector {
     }
 
     return ResourceCreate.create(
-      OTelFactory.otelFactory!.attributesFromMap(attributes),
+      factory.attributesFromMap(attributes),
     );
   }
 }

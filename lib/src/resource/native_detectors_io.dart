@@ -8,6 +8,7 @@
 import 'dart:io' as io;
 
 import 'package:dartastic_opentelemetry_api/dartastic_opentelemetry_api.dart';
+import 'package:meta/meta.dart';
 
 import 'resource.dart';
 import 'resource_detector.dart';
@@ -23,14 +24,16 @@ import 'resource_detector.dart';
 class ProcessResourceDetector implements ResourceDetector {
   @override
   Future<Resource> detect() async {
-    if (OTelFactory.otelFactory == null) {
-      throw StateError('OTel initialize must be called first.');
+    final factory = OTelFactory.otelFactory;
+    if (factory == null || factory.isAPIFactory) {
+      OTelLog.warn('ProcessResourceDetector requires SDK initialization.');
+      return Resource.empty;
     }
     // Keys come from the generated registry enums (never string literals),
     // so a typo is a compile error — the class of bug that put the hostname
     // in host.arch (#90).
     return ResourceCreate.create(
-      OTelFactory.otelFactory!.attributesFromMap(<String, Object>{
+      factory.attributesFromMap(<String, Object>{
         ProcessAttributes.processExecutableName.key: io.Platform.executable,
         ProcessAttributes.processCommandLine.key:
             io.Platform.executableArguments.join(' '),
@@ -50,24 +53,40 @@ class ProcessResourceDetector implements ResourceDetector {
 /// Semantic conventions:
 /// https://opentelemetry.io/docs/specs/semconv/resource/host/
 class HostResourceDetector implements ResourceDetector {
+  final String Function() _hostnameLookup;
+
+  /// Creates a detector using the platform hostname lookup.
+  HostResourceDetector()
+      : this.withHostnameLookup(() => io.Platform.localHostname);
+
+  /// Creates a detector with a custom hostname lookup for tests.
+  @visibleForTesting
+  HostResourceDetector.withHostnameLookup(this._hostnameLookup);
+
   @override
   Future<Resource> detect() async {
-    if (OTelFactory.otelFactory == null) {
-      throw StateError('OTel initialize must be called first.');
+    final factory = OTelFactory.otelFactory;
+    if (factory == null || factory.isAPIFactory) {
+      OTelLog.warn('HostResourceDetector requires SDK initialization.');
+      return Resource.empty;
     }
     final attributes = <String, Object>{
-      Host.hostName.key: io.Platform.localHostname,
       if (_hostArch() case final arch?) Host.hostArch.key: arch,
       Os.osName.key: io.Platform.operatingSystem,
       Os.osVersion.key: io.Platform.operatingSystemVersion,
     };
 
+    try {
+      attributes[Host.hostName.key] = _hostnameLookup();
+    } catch (error) {
+      OTelLog.warn('HostResourceDetector could not read host.name: $error');
+    }
+
     final osType = switch (io.Platform.operatingSystem) {
       'linux' => 'linux',
       'windows' => 'windows',
-      'macos' => 'macos',
+      'macos' || 'ios' => 'darwin',
       'android' => 'android',
-      'ios' => 'ios',
       _ => null,
     };
     if (osType != null) {
@@ -75,7 +94,7 @@ class HostResourceDetector implements ResourceDetector {
     }
 
     return ResourceCreate.create(
-      OTelFactory.otelFactory!.attributesFromMap(attributes),
+      factory.attributesFromMap(attributes),
     );
   }
 }
