@@ -74,7 +74,8 @@ class OtlpHttpMetricExporter implements MetricExporter {
   @override
   Future<bool> export(MetricData metrics) async {
     if (_isShutdown) {
-      throw StateError('Exporter is shutdown');
+      OTelLog.warn('OtlpHttpMetricExporter: Cannot export after shutdown');
+      return false;
     }
 
     if (metrics.metrics.isEmpty) {
@@ -90,7 +91,13 @@ class OtlpHttpMetricExporter implements MetricExporter {
       );
     }
 
-    final exportFuture = _export(metrics);
+    final exportFuture =
+        _export(metrics).catchError((Object error, StackTrace stackTrace) {
+      if (!_isShutdown) Error.throwWithStackTrace(error, stackTrace);
+      OTelLog.warn(
+          'OtlpHttpMetricExporter: Export interrupted by shutdown: $error');
+      return false;
+    });
 
     // Register before awaiting: forceFlush() and shutdown() both drain
     // _pendingExports, so an export that is not in the list is invisible to
@@ -98,25 +105,10 @@ class OtlpHttpMetricExporter implements MetricExporter {
     _pendingExports.add(exportFuture);
     try {
       final result = await exportFuture;
-      if (OTelLog.isDebug()) {
+      if (result && OTelLog.isDebug()) {
         OTelLog.debug('OtlpHttpMetricExporter: Export completed successfully');
       }
       return result;
-    } catch (e) {
-      if (_isShutdown &&
-          e is StateError &&
-          e.message.contains('shut down during')) {
-        // Gracefully handle the case where shutdown interrupted the export
-        if (OTelLog.isDebug()) {
-          OTelLog.debug(
-            'OtlpHttpMetricExporter: Export was interrupted by shutdown, suppressing error',
-          );
-        }
-        return false;
-      } else {
-        // Re-throw other errors
-        rethrow;
-      }
     } finally {
       _pendingExports.remove(exportFuture);
     }
@@ -137,12 +129,9 @@ class OtlpHttpMetricExporter implements MetricExporter {
     final maxAttempts = _config.maxRetries + 1; // Initial attempt + retries
 
     while (attempts < maxAttempts) {
-      // Allow the export to continue even during shutdown, so we complete in-flight requests
-      final wasShutdownDuringRetry = _isShutdown;
-
       try {
         // Only check for shutdown on retry attempts to ensure in-progress exports can complete
-        if (wasShutdownDuringRetry && attempts > 0) {
+        if (_isShutdown && attempts > 0) {
           if (OTelLog.isDebug()) {
             OTelLog.debug(
               'OtlpHttpMetricExporter: Export interrupted by shutdown',
@@ -152,7 +141,7 @@ class OtlpHttpMetricExporter implements MetricExporter {
         }
 
         final success = await _tryExport(metrics);
-        if (OTelLog.isDebug()) {
+        if (success && OTelLog.isDebug()) {
           OTelLog.debug(
             'OtlpHttpMetricExporter: Successfully exported metrics',
           );
@@ -165,7 +154,7 @@ class OtlpHttpMetricExporter implements MetricExporter {
         if (OTelLog.isError()) OTelLog.error('Stack trace: $stackTrace');
 
         // Check if the exporter was shut down while we were waiting
-        if (wasShutdownDuringRetry) {
+        if (_isShutdown) {
           if (OTelLog.isError()) {
             OTelLog.error(
               'OtlpHttpMetricExporter: Export interrupted by shutdown',
@@ -213,7 +202,7 @@ class OtlpHttpMetricExporter implements MetricExporter {
         if (OTelLog.isError()) OTelLog.error('Stack trace: $stackTrace');
 
         // Check if we should stop retrying due to shutdown
-        if (wasShutdownDuringRetry) {
+        if (_isShutdown) {
           throw StateError('Exporter was shut down during export');
         }
 

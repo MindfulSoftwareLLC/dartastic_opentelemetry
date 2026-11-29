@@ -54,7 +54,7 @@ void main() {
         final span = tracer.startSpan('test-span');
         span.end();
 
-        expect(() => exporter.export([span]), throwsA(isA<StateError>()));
+        expect(await exporter.export([span]), ExportResult.failure);
       });
 
       test('with empty span list returns without error', () async {
@@ -79,7 +79,7 @@ void main() {
         // No error means success - second call is a no-op
       });
 
-      test('sets shutdown state so export throws StateError', () async {
+      test('sets shutdown state so export returns failure', () async {
         final exporter = OtlpHttpSpanExporter();
 
         // Export with empty list should work before shutdown
@@ -87,12 +87,12 @@ void main() {
 
         await exporter.shutdown();
 
-        // After shutdown, export should throw
+        // Export fails after shutdown.
         final tracer = OTel.tracer();
         final span = tracer.startSpan('test-span');
         span.end();
 
-        expect(() => exporter.export([span]), throwsA(isA<StateError>()));
+        expect(await exporter.export([span]), ExportResult.failure);
       });
     });
 

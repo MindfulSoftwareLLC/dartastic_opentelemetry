@@ -123,7 +123,7 @@ class _ThrowingSpanProcessor implements SpanProcessor {
 
 class _TimerFailExporter implements SpanExporter {
   @override
-  Future<void> export(List<Span> spans) async {
+  Future<ExportResult> export(List<Span> spans) async {
     throw StateError('Intentional export failure for timer error test');
   }
 

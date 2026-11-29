@@ -40,7 +40,7 @@ void main() {
       expect(exporter.findSpansStartingWith('kep'), hasLength(1));
       await exporter.forceFlush();
       await exporter.shutdown();
-      expect(() => exporter.export([span]), throwsStateError);
+      expect(await exporter.export([span]), ExportResult.failure);
     });
   });
 

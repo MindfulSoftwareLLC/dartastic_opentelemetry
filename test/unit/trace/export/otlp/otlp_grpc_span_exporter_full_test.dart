@@ -340,13 +340,13 @@ void main() {
     });
 
     // 4
-    test('export after shutdown throws StateError', () async {
+    test('export after shutdown returns failure', () async {
       final exporter = _createExporter(port);
       await exporter.shutdown();
 
       final span = _createTestSpan(name: 'after-shutdown-span');
 
-      expect(() => exporter.export([span]), throwsA(isA<StateError>()));
+      expect(await exporter.export([span]), ExportResult.failure);
     });
 
     // 5
@@ -433,11 +433,9 @@ void main() {
 
       await exporter.shutdown();
 
-      // After shutdown, exporting again should throw.
-      expect(
-        () => exporter.export([_createTestSpan(name: 'post-shutdown')]),
-        throwsA(isA<StateError>()),
-      );
+      // Export fails after shutdown.
+      expect(await exporter.export([_createTestSpan(name: 'post-shutdown')]),
+          ExportResult.failure);
     });
 
     // 16
@@ -569,16 +567,7 @@ void main() {
       final retryExporter = _createExporter(retryPort);
       final span = _createTestSpan(name: 'no-retry-invalid-arg-span');
 
-      await expectLater(
-        () => retryExporter.export([span]),
-        throwsA(
-          isA<GrpcError>().having(
-            (e) => e.code,
-            'code',
-            equals(StatusCode.invalidArgument),
-          ),
-        ),
-      );
+      expect(await retryExporter.export([span]), ExportResult.failure);
 
       // Should have been called exactly once (no retries for non-retryable codes).
       expect(retryService.exportCount, equals(1));
@@ -602,16 +591,7 @@ void main() {
       final retryExporter = _createExporter(retryPort);
       final span = _createTestSpan(name: 'max-retry-span');
 
-      await expectLater(
-        () => retryExporter.export([span]),
-        throwsA(
-          isA<GrpcError>().having(
-            (e) => e.code,
-            'code',
-            equals(StatusCode.unavailable),
-          ),
-        ),
-      );
+      expect(await retryExporter.export([span]), ExportResult.failure);
 
       // maxRetries=2 means initial attempt + 2 retries = 3 total attempts.
       expect(retryService.exportCount, equals(3));

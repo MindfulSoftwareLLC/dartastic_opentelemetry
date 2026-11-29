@@ -14,7 +14,7 @@ import 'span_exporter.dart';
 class SimpleSpanProcessor implements SpanProcessor {
   final SpanExporter _spanExporter;
   bool _isShutdown = false;
-  final List<Future<void>> _pendingExports = [];
+  final List<Future<ExportResult>> _pendingExports = [];
 
   /// Creates a new SimpleSpanProcessor that exports spans using the given [SpanExporter].
   SimpleSpanProcessor(this._spanExporter);
@@ -95,8 +95,11 @@ class SimpleSpanProcessor implements SpanProcessor {
             'SimpleSpanProcessor: Awaiting export completion for span ${span.name}',
           );
         }
-        await pendingExport;
-        if (OTelLog.isDebug()) {
+        final result = await pendingExport;
+        if (result == ExportResult.failure) {
+          OTelLog.error(
+              'SimpleSpanProcessor: Export failed for span ${span.spanContext.spanId}');
+        } else if (OTelLog.isDebug()) {
           OTelLog.debug(
             'SimpleSpanProcessor: Successfully exported span ${span.name} with ID ${span.spanContext.spanId}',
           );

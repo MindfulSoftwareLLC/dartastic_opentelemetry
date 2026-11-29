@@ -9,7 +9,7 @@ import '../../testing_utils/in_memory_span_exporter.dart';
 /// A span exporter that always throws on export, used to test error handling.
 class _FailingSpanExporter implements SpanExporter {
   @override
-  Future<void> export(List<Span> spans) async {
+  Future<ExportResult> export(List<Span> spans) async {
     throw Exception('Export failed');
   }
 
@@ -27,8 +27,9 @@ class _TrackingSpanExporter implements SpanExporter {
   bool shutdownCalled = false;
 
   @override
-  Future<void> export(List<Span> spans) async {
+  Future<ExportResult> export(List<Span> spans) async {
     exportedSpans.addAll(spans);
+    return ExportResult.success;
   }
 
   @override
@@ -100,6 +101,27 @@ void main() {
       expect(exporter.hasSpanWithName('span-one'), isTrue);
       expect(exporter.hasSpanWithName('span-two'), isTrue);
       expect(exporter.hasSpanWithName('span-three'), isTrue);
+    });
+
+    test('onEnd logs a failure returned by the exporter', () async {
+      final messages = <String>[];
+      final previousLog = OTelLog.logFunction;
+      final previousLevel = OTelLog.currentLevel;
+      addTearDown(() {
+        OTelLog.logFunction = previousLog;
+        OTelLog.currentLevel = previousLevel;
+      });
+      OTelLog.currentLevel = LogLevel.error;
+      OTelLog.logFunction = messages.add;
+      await exporter.shutdown();
+
+      OTel.tracer().startSpan('failed-export').end();
+      await processor.forceFlush();
+
+      expect(exporter.spans, isEmpty);
+      expect(
+          messages, contains(contains('SimpleSpanProcessor: Export failed')));
+      expect(messages, isNot(contains(contains('Successfully exported span'))));
     });
 
     test('onEnd after shutdown does not export', () async {

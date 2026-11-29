@@ -16,6 +16,7 @@ import '../span_exporter.dart';
 import 'certificate_utils_io.dart';
 import 'otlp_grpc_span_exporter_config.dart';
 import 'span_transformer.dart';
+import 'trace_export_result.dart';
 
 /// An OpenTelemetry span exporter that exports spans using OTLP over gRPC.
 ///
@@ -37,7 +38,7 @@ class OtlpGrpcSpanExporter implements SpanExporter {
   proto.TraceServiceClient? _traceService;
   bool _isShutdown = false;
   final Random _random = Random();
-  final List<Future<void>> _pendingExports = [];
+  final List<Future<ExportResult>> _pendingExports = [];
 
   /// Creates a new OtlpGrpcSpanExporter with the specified configuration.
   ///
@@ -176,8 +177,9 @@ class OtlpGrpcSpanExporter implements SpanExporter {
       );
     }
 
-    // First, clean up any existing channel
+    // Shutdown can begin while an existing channel is closing.
     await _cleanupChannel();
+    if (_isShutdown) return;
 
     String host;
     int port;
@@ -276,7 +278,7 @@ class OtlpGrpcSpanExporter implements SpanExporter {
     return Duration(milliseconds: (delay + jitter).toInt());
   }
 
-  Future<void> _tryExport(List<Span> spans) async {
+  Future<ExportResult> _tryExport(List<Span> spans) async {
     await _ensureChannel();
     if (_isShutdown) {
       throw StateError('Exporter is shutdown');
@@ -366,20 +368,8 @@ class OtlpGrpcSpanExporter implements SpanExporter {
           );
         },
       );
-      if (OTelLog.isDebug()) {
-        OTelLog.debug(
-          'OtlpGrpcSpanExporter: Export request completed successfully',
-        );
-      }
-      if (OTelLog.isDebug()) {
-        OTelLog.debug('OtlpGrpcSpanExporter: Response: $response');
-      }
-    } catch (e, stackTrace) {
-      if (OTelLog.isError()) {
-        OTelLog.error('OtlpGrpcSpanExporter: Export request failed: $e');
-        OTelLog.error('Stack trace: $stackTrace');
-      }
-
+      return traceExportResult(response);
+    } catch (e) {
       // If we have a channel error, try to recreate it
       if (e is GrpcError &&
           (e.code == StatusCode.unavailable ||
@@ -400,163 +390,65 @@ class OtlpGrpcSpanExporter implements SpanExporter {
   }
 
   @override
-  Future<void> export(List<Span> spans) async {
+  Future<ExportResult> export(List<Span> spans) async {
     if (_isShutdown) {
-      throw StateError('Exporter is shutdown');
+      OTelLog.warn('OtlpGrpcSpanExporter: Cannot export after shutdown');
+      return ExportResult.failure;
     }
-
     if (spans.isEmpty) {
       if (OTelLog.isDebug()) {
         OTelLog.debug('OtlpGrpcSpanExporter: No spans to export');
       }
-      return;
+      return ExportResult.success;
     }
 
     if (OTelLog.isDebug()) {
       OTelLog.debug(
-        'OtlpGrpcSpanExporter: Beginning export of ${spans.length} spans',
-      );
+          'OtlpGrpcSpanExporter: Beginning export of ${spans.length} spans');
     }
     final exportFuture = _export(spans);
-
-    // Track the pending export but don't throw if it fails during shutdown
     _pendingExports.add(exportFuture);
     try {
-      await exportFuture;
-      if (OTelLog.isDebug()) {
+      final result = await exportFuture;
+      if (result == ExportResult.success && OTelLog.isDebug()) {
         OTelLog.debug('OtlpGrpcSpanExporter: Export completed successfully');
       }
-    } catch (e) {
-      if (_isShutdown &&
-          e is StateError &&
-          e.message.contains('shut down during')) {
-        // Gracefully handle the case where shutdown interrupted the export
-        if (OTelLog.isDebug()) {
-          OTelLog.debug(
-            'OtlpGrpcSpanExporter: Export was interrupted by shutdown, suppressing error',
-          );
-        }
-      } else {
-        // Re-throw other errors
-        rethrow;
-      }
+      return result;
     } finally {
       _pendingExports.remove(exportFuture);
     }
   }
 
-  Future<void> _export(List<Span> spans) async {
-    if (_isShutdown) {
-      throw StateError('Exporter was shut down during export');
-    }
-
-    if (OTelLog.isDebug()) {
-      OTelLog.debug(
-        'OtlpGrpcSpanExporter: Attempting to export ${spans.length} spans to ${_config.endpoint}',
-      );
-    }
-
-    var attempts = 0;
-    final maxAttempts = _config.maxRetries + 1; // Initial attempt + retries
-
-    while (attempts < maxAttempts) {
-      // Allow the export to continue even during shutdown, so we complete in-flight requests
-      final wasShutdownDuringRetry = _isShutdown;
-
-      try {
-        // Only check for shutdown on retry attempts to ensure in-progress exports can complete
-        if (wasShutdownDuringRetry && attempts > 0) {
+  Future<ExportResult> _export(List<Span> spans) async {
+    try {
+      for (var attempt = 0;; attempt++) {
+        try {
+          return await _tryExport(spans);
+        } catch (error) {
+          final retryable =
+              error is! GrpcError || _retryableStatusCodes.contains(error.code);
+          if (_isShutdown || !retryable || attempt >= _config.maxRetries) {
+            rethrow;
+          }
+          final delay = _calculateJitteredDelay(attempt);
           if (OTelLog.isDebug()) {
             OTelLog.debug(
-              'OtlpGrpcSpanExporter: Export interrupted by shutdown',
-            );
+                'OtlpGrpcSpanExporter: Retrying export after ${delay.inMilliseconds}ms');
           }
-          throw StateError('Exporter was shut down during export');
-        }
-
-        await _tryExport(spans);
-        if (OTelLog.isDebug()) {
-          OTelLog.debug('OtlpGrpcSpanExporter: Successfully exported spans');
-        }
-        return;
-      } on GrpcError catch (e, stackTrace) {
-        if (OTelLog.isError()) {
-          OTelLog.error(
-            'OtlpGrpcSpanExporter: gRPC error during export: ${e.code} - ${e.message}',
-          );
-        }
-        if (OTelLog.isError()) OTelLog.error('Stack trace: $stackTrace');
-
-        // Check if the exporter was shut down while we were waiting
-        if (wasShutdownDuringRetry) {
-          if (OTelLog.isError()) {
-            OTelLog.error(
-              'OtlpGrpcSpanExporter: Export interrupted by shutdown',
-            );
-          }
-          throw StateError('Exporter was shut down during export');
-        }
-
-        if (!_retryableStatusCodes.contains(e.code)) {
-          if (OTelLog.isError()) {
-            OTelLog.error(
-              'OtlpGrpcSpanExporter: Non-retryable gRPC error (${e.code}), stopping retry attempts',
-            );
-          }
-          rethrow;
-        }
-
-        if (attempts >= maxAttempts - 1) {
-          if (OTelLog.isError()) {
-            OTelLog.error(
-              'OtlpGrpcSpanExporter: Max attempts reached ($attempts out of $maxAttempts), giving up',
-            );
-          }
-          rethrow;
-        }
-
-        final delay = _calculateJitteredDelay(attempts);
-        if (OTelLog.isDebug()) {
-          OTelLog.debug(
-            'OtlpGrpcSpanExporter: Retrying export after ${delay.inMilliseconds}ms...',
-          );
-        }
-        await Future<void>.delayed(delay);
-        if (!_isShutdown) {
-          // Only recreate channel if not shut down
+          await Future<void>.delayed(delay);
+          if (_isShutdown) rethrow;
           await _setupChannel();
+          if (_isShutdown) rethrow;
         }
-        attempts++;
-      } catch (e, stackTrace) {
-        if (OTelLog.isError()) {
-          OTelLog.error(
-            'OtlpGrpcSpanExporter: Unexpected error during export: $e',
-          );
-        }
-        if (OTelLog.isError()) OTelLog.error('Stack trace: $stackTrace');
-
-        // Check if we should stop retrying due to shutdown
-        if (wasShutdownDuringRetry) {
-          throw StateError('Exporter was shut down during export');
-        }
-
-        if (attempts >= maxAttempts - 1) {
-          rethrow;
-        }
-
-        final delay = _calculateJitteredDelay(attempts);
-        if (OTelLog.isDebug()) {
-          OTelLog.debug(
-            'OtlpGrpcSpanExporter: Retrying export after ${delay.inMilliseconds}ms...',
-          );
-        }
-        await Future<void>.delayed(delay);
-        if (!_isShutdown) {
-          // Only recreate channel if not shut down
-          await _setupChannel();
-        }
-        attempts++;
       }
+    } catch (error) {
+      if (_isShutdown) {
+        OTelLog.warn(
+            'OtlpGrpcSpanExporter: Export interrupted by shutdown: $error');
+      } else {
+        OTelLog.error('OtlpGrpcSpanExporter: Export failed: $error');
+      }
+      return ExportResult.failure;
     }
   }
 
@@ -617,7 +509,7 @@ class OtlpGrpcSpanExporter implements SpanExporter {
     _isShutdown = true;
 
     // Create a safe copy of pending exports to avoid concurrent modification
-    final pendingExportsCopy = List<Future<void>>.of(_pendingExports);
+    final pendingExportsCopy = List<Future<ExportResult>>.of(_pendingExports);
 
     // Wait for pending exports but don't start any new ones
     // Use a timeout to prevent hanging if exports take too long

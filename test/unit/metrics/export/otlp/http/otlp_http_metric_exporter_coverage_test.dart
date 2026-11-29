@@ -258,7 +258,7 @@ void main() {
       await startServer();
       final exp = createExporter();
       await exp.shutdown();
-      expect(() => exp.export(makeMetrics()), throwsStateError);
+      expect(await exp.export(makeMetrics()), isFalse);
     });
 
     test('shutdown during retry stops retrying', () async {
@@ -286,7 +286,7 @@ void main() {
     });
 
     test(
-      'ClientException during shutdown-flagged export throws StateError',
+      'ClientException during shutdown-flagged export returns failure',
       () async {
         // When wasShutdownDuringRetry is true and ClientException caught,
         // the export throws a StateError
@@ -377,21 +377,26 @@ void main() {
       expect(result, isTrue);
     });
 
-    test('shutdown catches error from failing pending export', () async {
-      await startServer(delay: const Duration(milliseconds: 200));
-      final exp = createExporter();
+    test('disconnect during shutdown reports a failed export', () async {
+      final received = Completer<void>();
+      final release = Completer<void>();
+      server = await HttpServer.bind('localhost', 0);
+      port = server.port;
+      server.listen((request) async {
+        await request.drain<void>();
+        received.complete();
+        await release.future;
+      });
+      addTearDown(release.complete);
+      final exporter = createExporter();
+      final pending = exporter.export(makeMetrics());
+      await received.future;
 
-      // Start export
-      // ignore: unawaited_futures
-      exp.export(makeMetrics()).catchError((_) => false);
-      await Future<void>.delayed(const Duration(milliseconds: 20));
-
-      // Kill server so export fails
+      final shutdown = exporter.shutdown();
       await server.close(force: true);
 
-      // Shutdown should handle the error from the failing pending export
-      final result = await exp.shutdown();
-      expect(result, isTrue); // shutdown still returns true
+      expect(await pending, isFalse);
+      expect(await shutdown, isTrue);
     });
   });
 

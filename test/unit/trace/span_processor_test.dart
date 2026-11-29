@@ -10,13 +10,14 @@ class MockSpanExporter extends SpanExporter {
   bool _isShutdown = false;
 
   @override
-  Future<void> export(List<Span> spans) async {
+  Future<ExportResult> export(List<Span> spans) async {
     if (forceError) {
       throw Exception('Mock export error');
     }
     if (!_isShutdown) {
       exportedSpans.addAll(spans);
     }
+    return ExportResult.success;
   }
 
   @override

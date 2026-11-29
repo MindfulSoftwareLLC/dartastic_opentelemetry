@@ -5,9 +5,12 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:dartastic_opentelemetry/dartastic_opentelemetry.dart';
+import 'package:dartastic_opentelemetry/proto/collector/trace/v1/trace_service.pb.dart';
+import 'package:fixnum/fixnum.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -15,6 +18,9 @@ void main() {
     late HttpServer server;
     late int port;
     late List<int> statusCodes;
+    late List<int> responseBody;
+    Completer<void>? requestReceived;
+    Completer<void>? releaseResponse;
     var requestCount = 0;
 
     setUp(() async {
@@ -23,6 +29,9 @@ void main() {
       OTelLog.logFunction = (_) {};
       requestCount = 0;
       statusCodes = [];
+      responseBody = [];
+      requestReceived = null;
+      releaseResponse = null;
       server = await HttpServer.bind('localhost', 0);
       port = server.port;
       server.listen((request) async {
@@ -30,6 +39,12 @@ void main() {
         final code = statusCodes.isNotEmpty ? statusCodes.removeAt(0) : 200;
         request.response.statusCode = code;
         await request.drain<void>();
+        requestReceived?.complete();
+        if (releaseResponse case final release?) {
+          await release.future;
+          return;
+        }
+        request.response.add(responseBody);
         await request.response.close();
       });
       await OTel.initialize(
@@ -71,6 +86,28 @@ void main() {
           maxDelay: const Duration(milliseconds: 10),
         ),
       );
+    }
+
+    for (final protocol in OtlpHttpProtocol.values) {
+      test('reports partial rejection once over $protocol', () async {
+        final partial = ExportTracePartialSuccess(
+          rejectedSpans: Int64.ONE,
+          errorMessage: 'rejected by collector',
+        );
+        final response = ExportTraceServiceResponse(partialSuccess: partial);
+        responseBody = protocol == OtlpHttpProtocol.httpJson
+            ? utf8.encode(jsonEncode(response.toProto3Json()))
+            : response.writeToBuffer();
+        final exporter = OtlpHttpSpanExporter(OtlpHttpExporterConfig(
+          endpoint: 'http://localhost:$port',
+          protocol: protocol,
+        ));
+        addTearDown(exporter.shutdown);
+
+        expect(await exporter.export(createTestSpans(count: 2)),
+            ExportResult.failure);
+        expect(requestCount, 1);
+      });
     }
 
     test('retries on 503 and succeeds on second try', () async {
@@ -123,7 +160,7 @@ void main() {
       final exporter = createExporter();
       final spans = createTestSpans();
 
-      await expectLater(exporter.export(spans), throwsA(anything));
+      expect(await exporter.export(spans), ExportResult.failure);
       expect(requestCount, equals(1));
       await exporter.shutdown();
     });
@@ -134,11 +171,7 @@ void main() {
       final exporter = createExporter(maxRetries: 2);
       final spans = createTestSpans();
 
-      // Should throw after exhausting all retries. Awaiting the export
-      // future (instead of sleeping a fixed settle window) makes the
-      // attempt-count assertion deterministic: the future only completes
-      // after every retry has run, however slow the runner.
-      await expectLater(exporter.export(spans), throwsA(anything));
+      expect(await exporter.export(spans), ExportResult.failure);
       expect(requestCount, equals(3));
       await exporter.shutdown();
     });
@@ -148,8 +181,7 @@ void main() {
       final exporter = createExporter();
       final spans = createTestSpans();
 
-      // 400 is not retryable - should throw after single attempt
-      await expectLater(exporter.export(spans), throwsA(anything));
+      expect(await exporter.export(spans), ExportResult.failure);
       expect(requestCount, equals(1));
       await exporter.shutdown();
     });
@@ -159,7 +191,7 @@ void main() {
       final exporter = createExporter();
       final spans = createTestSpans();
 
-      await expectLater(exporter.export(spans), throwsA(anything));
+      expect(await exporter.export(spans), ExportResult.failure);
       expect(requestCount, equals(1));
       await exporter.shutdown();
     });
@@ -179,13 +211,10 @@ void main() {
       // Verify that debug log paths were exercised
       final allLogs = logMessages.join('\n');
       expect(allLogs, contains('Beginning export'));
-      expect(allLogs, contains('Attempting to export'));
       expect(allLogs, contains('Preparing to export'));
       expect(allLogs, contains('Transforming'));
       expect(allLogs, contains('Successfully transformed'));
       expect(allLogs, contains('Sending export request'));
-      expect(allLogs, contains('Export request completed successfully'));
-      expect(allLogs, contains('Successfully exported'));
       expect(allLogs, contains('Export completed successfully'));
 
       await exporter.shutdown();
@@ -376,15 +405,14 @@ void main() {
       final spans = createTestSpans();
 
       // Start export - it will retry because of 503
-      final exportFuture = exporter.export(spans).catchError((_) {});
+      final exportFuture = exporter.export(spans);
 
       // Wait for first attempt to complete, then shutdown
       await Future<void>.delayed(const Duration(milliseconds: 100));
 
       await exporter.shutdown();
 
-      // Wait for the export future to settle
-      await exportFuture;
+      expect(await exportFuture, ExportResult.failure);
 
       // Should have stopped retrying early (fewer than maxRetries + 1)
       expect(requestCount, lessThan(11));
@@ -442,17 +470,12 @@ void main() {
       final exporter = createExporter(maxRetries: 2);
       final spans = createTestSpans();
 
-      try {
-        await exporter.export(spans);
-      } catch (_) {
-        // Expected
-      }
+      expect(await exporter.export(spans), ExportResult.failure);
 
       final allLogs = logMessages.join('\n');
       // Should have error logs for the failed request
       expect(allLogs, contains('status code 503'));
-      expect(allLogs, contains('HTTP error during export'));
-      expect(allLogs, contains('Max attempts reached'));
+      expect(allLogs, contains('Export failed'));
 
       await exporter.shutdown();
     });
@@ -465,14 +488,10 @@ void main() {
       final exporter = createExporter();
       final spans = createTestSpans();
 
-      try {
-        await exporter.export(spans);
-      } catch (_) {
-        // Expected
-      }
+      expect(await exporter.export(spans), ExportResult.failure);
 
       final allLogs = logMessages.join('\n');
-      expect(allLogs, contains('Non-retryable HTTP error'));
+      expect(allLogs, contains('status code 400'));
 
       await exporter.shutdown();
     });
@@ -508,12 +527,36 @@ void main() {
       expect(shutdownCount, equals(1));
     });
 
-    test('export throws StateError after shutdown', () async {
+    test('disconnect during shutdown returns failure', () async {
+      final received = requestReceived = Completer<void>();
+      final release = releaseResponse = Completer<void>();
+      final logs = <String>[];
+      OTelLog.logFunction = logs.add;
+      final exporter = createExporter();
+      addTearDown(exporter.shutdown);
+      addTearDown(release.complete);
+
+      final pending = exporter.export(createTestSpans());
+      await received.future;
+      final shutdown = exporter.shutdown();
+      await server.close(force: true);
+
+      expect(await pending, ExportResult.failure);
+      await shutdown;
+      expect(requestCount, 1);
+      expect(logs, contains(contains('Export interrupted by shutdown')));
+    });
+
+    test('export returns failure after shutdown', () async {
+      final logs = <String>[];
+      OTelLog.logFunction = logs.add;
       final exporter = createExporter();
       await exporter.shutdown();
 
       final spans = createTestSpans();
-      expect(() => exporter.export(spans), throwsA(isA<StateError>()));
+      expect(await exporter.export(spans), ExportResult.failure);
+      expect(requestCount, 0);
+      expect(logs, contains(contains('[WARN]')));
     });
 
     test('connection refused exercises generic catch block', () async {
@@ -534,15 +577,11 @@ void main() {
       );
       final spans = createTestSpans();
 
-      try {
-        await exporter.export(spans);
-      } catch (_) {
-        // Expected - connection refused
-      }
+      expect(await exporter.export(spans), ExportResult.failure);
 
       final allLogs = logMessages.join('\n');
       // Should hit either the ClientException or generic catch block
-      expect(allLogs, contains('error'));
+      expect(allLogs, contains('Export failed'));
 
       // Re-bind server for tearDown to close
       server = await HttpServer.bind('localhost', 0);

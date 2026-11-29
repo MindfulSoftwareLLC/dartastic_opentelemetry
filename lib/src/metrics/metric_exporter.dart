@@ -10,6 +10,7 @@ abstract class MetricExporter {
   /// Export a batch of metrics to the backend.
   ///
   /// Returns true if the export was successful, false otherwise.
+  /// Return false after shutdown.
   Future<bool> export(MetricData data);
 
   /// Force flush any pending metrics.

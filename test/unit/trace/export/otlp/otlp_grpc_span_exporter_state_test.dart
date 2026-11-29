@@ -98,7 +98,7 @@ void main() {
     });
 
     group('export', () {
-      test('export after shutdown throws StateError', () async {
+      test('export after shutdown returns failure', () async {
         final exporter = OtlpGrpcSpanExporter(
           OtlpGrpcExporterConfig(insecure: true),
         );
@@ -126,7 +126,7 @@ void main() {
           startTime: DateTime.now(),
         );
 
-        expect(() => exporter.export([span]), throwsA(isA<StateError>()));
+        expect(await exporter.export([span]), ExportResult.failure);
       });
 
       test('export with empty span list handles gracefully', () async {

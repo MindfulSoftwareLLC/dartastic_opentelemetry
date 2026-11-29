@@ -19,11 +19,13 @@ class InMemorySpanExporter implements SpanExporter {
   void clear() => _spans.clear();
 
   @override
-  Future<void> export(List<Span> spans) async {
+  Future<ExportResult> export(List<Span> spans) async {
     if (_isShutdown) {
-      throw StateError('Exporter is shutdown');
+      OTelLog.warn('InMemorySpanExporter: Cannot export after shutdown');
+      return ExportResult.failure;
     }
     _spans.addAll(spans);
+    return ExportResult.success;
   }
 
   @override

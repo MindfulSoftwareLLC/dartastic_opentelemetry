@@ -291,6 +291,7 @@ class OtlpGrpcLogRecordExporter implements LogRecordExporter {
   @override
   Future<ExportResult> export(List<ReadableLogRecord> logRecords) async {
     if (_isShutdown) {
+      OTelLog.warn('OtlpGrpcLogRecordExporter: Cannot export after shutdown');
       return ExportResult.failure;
     }
 
@@ -317,13 +318,9 @@ class OtlpGrpcLogRecordExporter implements LogRecordExporter {
       }
       return result;
     } catch (e) {
-      if (_isShutdown &&
-          e is StateError &&
-          e.message.contains('shut down during')) {
-        if (OTelLog.isDebug()) {
-          OTelLog.debug(
-              'OtlpGrpcLogRecordExporter: Export was interrupted by shutdown');
-        }
+      if (_isShutdown) {
+        OTelLog.warn(
+            'OtlpGrpcLogRecordExporter: Export interrupted by shutdown: $e');
       }
       return ExportResult.failure;
     } finally {

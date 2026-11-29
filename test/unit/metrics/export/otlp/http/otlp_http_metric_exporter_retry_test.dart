@@ -389,12 +389,12 @@ void main() {
       expect(shutdownCount, equals(1));
     });
 
-    test('export throws StateError after shutdown', () async {
+    test('export returns failure after shutdown', () async {
       final exporter = createExporter();
       await exporter.shutdown();
 
       final metricData = createTestMetricData();
-      expect(() => exporter.export(metricData), throwsA(isA<StateError>()));
+      expect(await exporter.export(metricData), isFalse);
     });
 
     test('shutdown debug log shows pending export count', () async {

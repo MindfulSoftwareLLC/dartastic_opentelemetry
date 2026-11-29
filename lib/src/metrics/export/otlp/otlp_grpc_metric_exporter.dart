@@ -124,11 +124,7 @@ class OtlpGrpcMetricExporter implements MetricExporter {
   @override
   Future<bool> export(MetricData data) async {
     if (_shutdown) {
-      if (OTelLog.isLogExport()) {
-        OTelLog.logExport(
-          'OtlpGrpcMetricExporter: Cannot export after shutdown',
-        );
-      }
+      OTelLog.warn('OtlpGrpcMetricExporter: Cannot export after shutdown');
       return false;
     }
 
