@@ -10,6 +10,7 @@ import 'dart:io';
 import 'package:dartastic_opentelemetry/dartastic_opentelemetry.dart'
     hide Server;
 import 'package:dartastic_opentelemetry/proto/collector/trace/v1/trace_service.pbgrpc.dart';
+import 'package:fixnum/fixnum.dart';
 import 'package:grpc/grpc.dart';
 import 'package:test/test.dart';
 
@@ -20,6 +21,9 @@ import 'package:test/test.dart';
 /// Service that takes a long time to respond, for testing pending exports,
 /// forceFlush with pending exports, and shutdown with pending exports.
 class SlowTraceService extends TraceServiceBase {
+  SlowTraceService({this.partialSuccess});
+  final ExportTracePartialSuccess? partialSuccess;
+  int callCount = 0;
   final Completer<void> exportStarted = Completer();
   final Completer<void> shouldComplete = Completer();
 
@@ -28,11 +32,12 @@ class SlowTraceService extends TraceServiceBase {
     ServiceCall call,
     ExportTraceServiceRequest request,
   ) async {
+    callCount++;
     if (!exportStarted.isCompleted) {
       exportStarted.complete();
     }
     await shouldComplete.future;
-    return ExportTraceServiceResponse();
+    return ExportTraceServiceResponse(partialSuccess: partialSuccess);
   }
 }
 
@@ -319,6 +324,24 @@ void main() {
     // 1. Shutdown during active export suppresses error
     //    Exercises the shutdown-interrupted catch in export()
     // -----------------------------------------------------------------------
+    test('partial rejection returns failure without retrying', () async {
+      final service = SlowTraceService(
+        partialSuccess: ExportTracePartialSuccess(rejectedSpans: Int64.ONE),
+      );
+      service.shouldComplete.complete();
+      final server = Server.create(services: [service]);
+      await server.serve(port: 0);
+      addTearDown(server.shutdown);
+      final exporter = _createExporter(server.port!);
+      addTearDown(exporter.shutdown);
+
+      expect(
+        await exporter.export([_createTestSpan(name: 'partial-rejection')]),
+        ExportResult.failure,
+      );
+      expect(service.callCount, 1);
+    });
+
     test('shutdown during active export suppresses error', () async {
       final service = SlowTraceService();
       final server = Server.create(services: [service]);
@@ -338,12 +361,10 @@ void main() {
       final shutdownFuture = exporter.shutdown();
 
       // Allow the slow service to complete so the export can finish.
-      // The export code sees _isShutdown but the "shut down during" StateError
-      // path is exercised in the retry loop, and the suppression in export().
       service.shouldComplete.complete();
 
       // Both should complete without throwing
-      await exportFuture;
+      expect(await exportFuture, ExportResult.success);
       await shutdownFuture;
 
       await server.shutdown();
@@ -363,16 +384,7 @@ void main() {
       final exporter = _createExporter(port, maxRetries: 1);
       final span = _createTestSpan(name: 'generic-error-span');
 
-      await expectLater(
-        () => exporter.export([span]),
-        throwsA(
-          isA<GrpcError>().having(
-            (e) => e.code,
-            'code',
-            equals(StatusCode.unknown),
-          ),
-        ),
-      );
+      expect(await exporter.export([span]), ExportResult.failure);
 
       // UNKNOWN is non-retryable, so only 1 call to the service
       expect(service.callCount, equals(1));
@@ -417,7 +429,7 @@ void main() {
 
         // Should throw some kind of error (GrpcError or SocketException) and
         // return promptly rather than hang.
-        await expectLater(() => exporter.export([span]), throwsA(anything));
+        expect(await exporter.export([span]), ExportResult.failure);
 
         await exporter.shutdown();
       },
@@ -447,20 +459,11 @@ void main() {
       // non-retryable GrpcError. The channel recreation happens in _tryExport
       // but the error is still rethrown. So we verify that:
       // 1) The error triggers channel recreation code path
-      // 2) The exporter rethrows the error (since INTERNAL is non-retryable)
+      // 2) The exporter reports failure (since INTERNAL is non-retryable)
       final exporter = _createExporter(port, maxRetries: 0);
       final span = _createTestSpan(name: 'internal-error-span');
 
-      await expectLater(
-        () => exporter.export([span]),
-        throwsA(
-          isA<GrpcError>().having(
-            (e) => e.code,
-            'code',
-            equals(StatusCode.internal),
-          ),
-        ),
-      );
+      expect(await exporter.export([span]), ExportResult.failure);
 
       expect(service.callCount, equals(1));
       await exporter.shutdown();
@@ -508,20 +511,11 @@ void main() {
       await server.serve(port: 0);
       final port = server.port!;
 
-      // UNKNOWN is not in _retryableStatusCodes, so it throws on first attempt
+      // UNKNOWN is not in _retryableStatusCodes, so export fails on the first attempt
       final exporter = _createExporter(port, maxRetries: 0);
       final span = _createTestSpan(name: 'unknown-error-span');
 
-      await expectLater(
-        () => exporter.export([span]),
-        throwsA(
-          isA<GrpcError>().having(
-            (e) => e.code,
-            'code',
-            equals(StatusCode.unknown),
-          ),
-        ),
-      );
+      expect(await exporter.export([span]), ExportResult.failure);
 
       await exporter.shutdown();
       await server.shutdown();
@@ -560,7 +554,7 @@ void main() {
       service.shouldComplete.complete();
 
       // Both should finish
-      await exportFuture;
+      expect(await exportFuture, ExportResult.success);
       await flushFuture;
       expect(flushCompleted, isTrue);
 
@@ -581,10 +575,7 @@ void main() {
       final span = _createTestSpan(name: 'flush-error-span');
 
       // Start export (it will fail but that takes a moment for channel setup)
-      Object? exportError;
-      final exportFuture = exporter.export([span]).catchError((Object e) {
-        exportError = e;
-      });
+      final exportFuture = exporter.export([span]);
 
       // Give a small delay for the export to start
       await Future<void>.delayed(const Duration(milliseconds: 50));
@@ -593,10 +584,9 @@ void main() {
       await exporter.forceFlush();
 
       // Wait for the export to finish
-      await exportFuture;
+      expect(await exportFuture, ExportResult.failure);
 
       // The export itself should have failed
-      expect(exportError, isNotNull);
 
       await exporter.shutdown();
       await server.shutdown();
@@ -606,7 +596,7 @@ void main() {
     // 7. Shutdown with pending exports and timeout
     //    Exercises shutdown waiting for pending exports with timeout
     // -----------------------------------------------------------------------
-    test('shutdown with pending exports completes via timeout', () async {
+    test('shutdown allows a pending export to finish', () async {
       final service = SlowTraceService();
       final server = Server.create(services: [service]);
       await server.serve(port: 0);
@@ -630,12 +620,7 @@ void main() {
 
       await exporter.shutdown();
 
-      // The export should complete (or be suppressed)
-      try {
-        await exportFuture;
-      } catch (_) {
-        // Suppressed shutdown errors are acceptable
-      }
+      expect(await exportFuture, ExportResult.success);
 
       await server.shutdown();
     });
@@ -695,29 +680,21 @@ void main() {
       final span = _createTestSpan(name: 'shutdown-during-retry-span');
 
       // Start the export - it will keep retrying due to UNAVAILABLE
-      final exportFuture = exporter.export([span]).catchError((Object e) {
-        // Errors expected during shutdown
-      });
+      final exportFuture = exporter.export([span]);
 
       // Wait for at least one retry attempt, then shut down
       await Future<void>.delayed(const Duration(milliseconds: 200));
       await exporter.shutdown();
 
       // Wait for the export to finish
-      await exportFuture;
+      expect(await exportFuture, ExportResult.failure);
 
-      // The export should either have been suppressed or errored
-      // (shutdown-interrupted StateError is suppressed by export())
-      // Either way it should not hang
       await server.shutdown();
     });
 
     // -----------------------------------------------------------------------
-    // 10. _ensureChannel throws StateError when shutdown
-    //     Exercises _ensureChannel throwing when exporter is shutdown
-    // -----------------------------------------------------------------------
     test(
-      '_ensureChannel throws StateError when exporter is shutdown',
+      'a late export returns failure without setting up a channel',
       () async {
         final service = InternalErrorTraceService(failCount: 0);
         final server = Server.create(services: [service]);
@@ -729,7 +706,7 @@ void main() {
 
         final span = _createTestSpan(name: 'post-shutdown-span');
 
-        expect(() => exporter.export([span]), throwsA(isA<StateError>()));
+        expect(await exporter.export([span]), ExportResult.failure);
 
         await server.shutdown();
       },
@@ -755,7 +732,7 @@ void main() {
 
       // Trying to export again should throw
       final span2 = _createTestSpan(name: 'after-shutdown-span');
-      expect(() => exporter.export([span2]), throwsA(isA<StateError>()));
+      expect(await exporter.export([span2]), ExportResult.failure);
 
       await server.shutdown();
     });
@@ -782,7 +759,7 @@ void main() {
       await exporter.shutdown();
 
       final span2 = _createTestSpan(name: 'post-shutdown-tryexport');
-      expect(() => exporter.export([span2]), throwsA(isA<StateError>()));
+      expect(await exporter.export([span2]), ExportResult.failure);
 
       await server.shutdown();
     });
@@ -825,7 +802,7 @@ void main() {
 
       // export() checks _isShutdown first, before calling _export
       final span = _createTestSpan(name: 'export-shutdown-span');
-      expect(() => exporter.export([span]), throwsA(isA<StateError>()));
+      expect(await exporter.export([span]), ExportResult.failure);
 
       await server.shutdown();
     });
@@ -834,8 +811,7 @@ void main() {
     // 15. Generic error with shutdown during retry
     //     Exercises wasShutdownDuringRetry in the generic catch block
     // -----------------------------------------------------------------------
-    test('generic error with shutdown during retry throws StateError',
-        () async {
+    test('generic error with shutdown during retry returns failure', () async {
       final service = GenericThrowTraceService();
       final server = Server.create(services: [service]);
       await server.serve(port: 0);
@@ -845,9 +821,7 @@ void main() {
       final exporter = _createExporter(port, maxRetries: 10);
       final span = _createTestSpan(name: 'generic-shutdown-retry-span');
 
-      final exportFuture = exporter.export([span]).catchError((Object e) {
-        // Errors expected during shutdown
-      });
+      final exportFuture = exporter.export([span]);
 
       // Wait for the first attempt to fail and retry to start
       await Future<void>.delayed(const Duration(milliseconds: 200));
@@ -855,10 +829,7 @@ void main() {
       // Shutdown during the retry loop
       await exporter.shutdown();
 
-      await exportFuture;
-
-      // The error should have been suppressed (StateError with 'shut down during')
-      // or no error at all since export() catches StateError with 'shut down during'
+      expect(await exportFuture, ExportResult.failure);
 
       await server.shutdown();
     });
@@ -896,7 +867,7 @@ void main() {
       );
       expect(
         logMessages.any(
-          (msg) => msg.contains('Export request completed successfully'),
+          (msg) => msg.contains('Export completed successfully'),
         ),
         isTrue,
       );
@@ -972,7 +943,7 @@ void main() {
         }));
 
         await exporter.forceFlush();
-        await exportFuture;
+        expect(await exportFuture, ExportResult.success);
 
         await exporter.shutdown();
         await server.shutdown();
@@ -995,9 +966,7 @@ void main() {
         final span = _createTestSpan(name: 'hanging-export-span');
 
         // Start an export that will never complete (we won't call shouldComplete)
-        final exportFuture = exporter.export([span]).catchError((Object e) {
-          // Errors expected during shutdown timeout
-        });
+        final exportFuture = exporter.export([span]);
 
         // Wait for the export to start
         await service.exportStarted.future;
@@ -1012,11 +981,7 @@ void main() {
 
         // Clean up: let the slow service complete so the test can tear down
         service.shouldComplete.complete();
-        try {
-          await exportFuture;
-        } catch (_) {
-          // Expected
-        }
+        expect(await exportFuture, ExportResult.failure);
 
         await server.shutdown();
       },

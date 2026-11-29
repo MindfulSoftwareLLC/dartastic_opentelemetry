@@ -270,7 +270,7 @@ class BatchSpanProcessor implements SpanProcessor {
   /// off the queue and hands them to the exporter. Bypasses the
   /// [_isShutdown] check so it remains usable from inside [shutdown]
   /// (which sets the flag last). Returns true if any spans were
-  /// exported, false if the queue was empty or the exporter threw.
+  /// exported, false if the queue was empty or export failed.
   Future<bool> _exportSingleBatch() async {
     final spansToExport = <Span>[];
 
@@ -289,13 +289,18 @@ class BatchSpanProcessor implements SpanProcessor {
     }
 
     try {
-      await exporter.export(spansToExport).timeout(_config.exportTimeout);
+      final result =
+          await exporter.export(spansToExport).timeout(_config.exportTimeout);
+      if (result == ExportResult.failure) {
+        OTelLog.error(
+            'Error exporting batch of spans: exporter returned failure');
+        return false;
+      }
       return true;
     } catch (e) {
       if (OTelLog.isError()) {
         OTelLog.error('Error exporting batch of spans: $e');
       }
-      // Bail out — don't loop forever on a broken exporter.
       return false;
     }
   }

@@ -33,7 +33,7 @@ import '../testing_utils/memory_metric_exporter.dart';
 /// SimpleSpanProcessor.shutdown() and OTel.shutdown().
 class _ErrorShutdownExporter implements SpanExporter {
   @override
-  Future<void> export(List<Span> spans) async {}
+  Future<ExportResult> export(List<Span> spans) async => ExportResult.success;
 
   @override
   Future<void> forceFlush() async {
@@ -50,7 +50,7 @@ class _ErrorShutdownExporter implements SpanExporter {
 /// exports error path during SimpleSpanProcessor.shutdown().
 class _FailingPendingSpanExporter implements SpanExporter {
   @override
-  Future<void> export(List<Span> spans) {
+  Future<ExportResult> export(List<Span> spans) {
     return Future.error(Exception('pending export fail'));
   }
 
@@ -111,7 +111,7 @@ void main() {
       );
     }
 
-    test('export on shutdown exporter throws StateError', () async {
+    test('export on shutdown exporter returns failure', () async {
       await initForMetrics();
       final config = OtlpHttpMetricExporterConfig(
         endpoint: 'http://localhost:4318',
@@ -121,19 +121,18 @@ void main() {
       await metricExporter.shutdown();
 
       expect(
-        () => metricExporter.export(
-          MetricData(
-            metrics: [
-              Metric.sum(
-                name: 'test',
-                points: [],
-                temporality: AggregationTemporality.cumulative,
-              ),
-            ],
+          await metricExporter.export(
+            MetricData(
+              metrics: [
+                Metric.sum(
+                  name: 'test',
+                  points: [],
+                  temporality: AggregationTemporality.cumulative,
+                ),
+              ],
+            ),
           ),
-        ),
-        throwsStateError,
-      );
+          isFalse);
     });
 
     test('export with empty metrics returns true', () async {
@@ -557,7 +556,7 @@ void main() {
       await spanExporter.shutdown();
     });
 
-    test('export on shutdown exporter throws StateError', () async {
+    test('export on shutdown exporter returns failure', () async {
       await OTel.initialize(
         serviceName: 'span-exporter-shutdown-test',
         detectPlatformResources: false,
@@ -570,12 +569,12 @@ void main() {
 
       await spanExporter.shutdown();
 
-      // Export after shutdown should throw StateError
+      // Export fails after shutdown.
       final tracer = OTel.tracer();
       final span = tracer.startSpan('test-span');
       span.end();
 
-      expect(() => spanExporter.export([span]), throwsStateError);
+      expect(await spanExporter.export([span]), ExportResult.failure);
     });
 
     test('export with empty spans returns immediately', () async {

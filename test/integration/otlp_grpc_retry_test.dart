@@ -3,6 +3,7 @@
 
 import 'dart:io';
 
+import 'package:dartastic_opentelemetry/src/export/export_result.dart';
 import 'package:dartastic_opentelemetry/src/otel.dart';
 import 'package:dartastic_opentelemetry/src/trace/export/otlp/otlp_grpc_span_exporter.dart';
 import 'package:dartastic_opentelemetry/src/trace/export/otlp/otlp_grpc_span_exporter_config.dart';
@@ -118,16 +119,7 @@ void main() {
         ),
       ];
 
-      await expectLater(
-        () => exporter.export(spans),
-        throwsA(
-          isA<grpc.GrpcError>().having(
-            (e) => e.code,
-            'code',
-            equals(grpc.StatusCode.unavailable),
-          ),
-        ),
-      );
+      expect(await exporter.export(spans), ExportResult.failure);
 
       final allSpans = await collector.getSpans();
       expect(allSpans, isEmpty); // Should fail after max retries
@@ -145,16 +137,7 @@ void main() {
         ),
       ];
 
-      await expectLater(
-        () => exporter.export(spans),
-        throwsA(
-          isA<grpc.GrpcError>().having(
-            (e) => e.code,
-            'code',
-            equals(grpc.StatusCode.invalidArgument),
-          ),
-        ),
-      );
+      expect(await exporter.export(spans), ExportResult.failure);
 
       final allSpans = await collector.getSpans();
       expect(allSpans, isEmpty); // Should not have retried or exported
@@ -221,17 +204,7 @@ void main() {
       // Shutdown the exporter while export is still retrying
       await exporter.shutdown();
 
-      // Don't wait for exportFuture - it might fail due to shutdown (which is acceptable)
-      // Instead just verify we have at least one span exported
-      try {
-        await exportFuture.timeout(
-          const Duration(milliseconds: 500),
-          onTimeout: () => null,
-        );
-      } catch (e) {
-        // Ignore expected errors during shutdown
-        print('Expected export error during shutdown: $e');
-      }
+      expect(await exportFuture, ExportResult.failure);
 
       // Verify that at least the first span was exported
       final spans = await collector.getSpans();

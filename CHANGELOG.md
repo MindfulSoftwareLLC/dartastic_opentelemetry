@@ -21,6 +21,19 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [1.1.0-beta.18-wip]
 
+### Changed
+
+- **BREAKING**: `SpanExporter.export` returns `Future<ExportResult>`. Custom
+  exporters must return success or failure. OTLP trace exporters report partial
+  rejection without retrying the batch
+  ([#327](https://github.com/MindfulSoftwareLLC/dartastic_opentelemetry/pull/327)).
+
+### Fixed
+
+- OTLP exporters warn and return failure after shutdown. Span processors
+  handle failed exports
+  ([#327](https://github.com/MindfulSoftwareLLC/dartastic_opentelemetry/pull/327)).
+
 ## [1.1.0-beta.17] - 2026-10-11
 
 The spec-compliance issues this release closes ([#106](https://github.com/MindfulSoftwareLLC/dartastic_opentelemetry/issues/106), 

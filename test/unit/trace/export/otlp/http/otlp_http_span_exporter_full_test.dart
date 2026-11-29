@@ -224,7 +224,7 @@ void main() {
       await exporter.shutdown();
     });
 
-    test('export after shutdown throws StateError', () async {
+    test('export after shutdown returns failure', () async {
       final exporter = OtlpHttpSpanExporter(
         OtlpHttpExporterConfig(endpoint: 'http://localhost:$port'),
       );
@@ -232,7 +232,7 @@ void main() {
       await exporter.shutdown();
 
       final spans = createTestSpans();
-      expect(() => exporter.export(spans), throwsA(isA<StateError>()));
+      expect(await exporter.export(spans), ExportResult.failure);
     });
 
     test('export retries on 503', () async {
@@ -336,7 +336,7 @@ void main() {
 
       final spans = createTestSpans();
       // 400 is not retryable, so this should throw after a single attempt
-      expect(() => exporter.export(spans), throwsA(anything));
+      expect(await exporter.export(spans), ExportResult.failure);
 
       // Allow the async operations to settle
       await Future<void>.delayed(const Duration(milliseconds: 100));
@@ -354,7 +354,7 @@ void main() {
       await exporter.shutdown();
     });
 
-    test('shutdown then export throws', () async {
+    test('shutdown then export returns failure', () async {
       final exporter = OtlpHttpSpanExporter(
         OtlpHttpExporterConfig(endpoint: 'http://localhost:$port'),
       );
@@ -362,7 +362,7 @@ void main() {
       await exporter.shutdown();
 
       final spans = createTestSpans();
-      expect(() => exporter.export(spans), throwsA(isA<StateError>()));
+      expect(await exporter.export(spans), ExportResult.failure);
     });
 
     test(

@@ -54,7 +54,7 @@ void main() {
           metrics: [Metric.sum(name: 'test-metric', points: [])],
         );
 
-        expect(() => exporter.export(metricData), throwsA(isA<StateError>()));
+        expect(await exporter.export(metricData), isFalse);
       });
 
       test('with empty metrics returns true', () async {
@@ -86,7 +86,7 @@ void main() {
         expect(result2, isTrue);
       });
 
-      test('sets shutdown state so export throws StateError', () async {
+      test('sets shutdown state so export returns failure', () async {
         final exporter = OtlpHttpMetricExporter();
 
         // Export with empty data should work before shutdown
@@ -95,12 +95,12 @@ void main() {
 
         await exporter.shutdown();
 
-        // After shutdown, export should throw
+        // Export fails after shutdown.
         final metricData = MetricData(
           metrics: [Metric.sum(name: 'test-metric', points: [])],
         );
 
-        expect(() => exporter.export(metricData), throwsA(isA<StateError>()));
+        expect(await exporter.export(metricData), isFalse);
       });
     });
 

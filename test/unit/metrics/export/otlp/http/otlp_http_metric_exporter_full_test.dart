@@ -222,7 +222,7 @@ void main() {
       await exporter.shutdown();
     });
 
-    test('export after shutdown throws StateError', () async {
+    test('export after shutdown returns failure', () async {
       final exporter = OtlpHttpMetricExporter(
         OtlpHttpMetricExporterConfig(endpoint: 'http://localhost:$port'),
       );
@@ -230,7 +230,7 @@ void main() {
       await exporter.shutdown();
 
       final metricData = createTestMetricData();
-      expect(() => exporter.export(metricData), throwsA(isA<StateError>()));
+      expect(await exporter.export(metricData), isFalse);
     });
 
     test('export retries on 503', () async {
@@ -317,7 +317,7 @@ void main() {
       await exporter.shutdown();
     });
 
-    test('shutdown then export throws', () async {
+    test('shutdown then export returns failure', () async {
       final exporter = OtlpHttpMetricExporter(
         OtlpHttpMetricExporterConfig(endpoint: 'http://localhost:$port'),
       );
@@ -325,7 +325,7 @@ void main() {
       await exporter.shutdown();
 
       final metricData = createTestMetricData();
-      expect(() => exporter.export(metricData), throwsA(isA<StateError>()));
+      expect(await exporter.export(metricData), isFalse);
     });
 
     test('_getEndpointUrl appends /v1/metrics', () async {

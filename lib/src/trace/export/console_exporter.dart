@@ -1,6 +1,9 @@
 // Copyright The OpenTelemetry Authors
 // SPDX-License-Identifier: Apache-2.0
 
+import 'package:dartastic_opentelemetry_api/dartastic_opentelemetry_api.dart'
+    show OTelLog;
+
 import '../span.dart';
 import 'span_exporter.dart';
 
@@ -13,10 +16,22 @@ import 'span_exporter.dart';
 /// The output includes span name, trace ID, span ID, parent span ID, duration,
 /// status, and attributes for better debugging visibility.
 class ConsoleExporter extends SpanExporter {
+  bool _isShutdown = false;
+
   @override
-  Future<void> export(List<Span> spans) async {
-    for (final span in spans) {
-      _printSpan(span);
+  Future<ExportResult> export(List<Span> spans) async {
+    if (_isShutdown) {
+      OTelLog.warn('ConsoleExporter: Cannot export after shutdown');
+      return ExportResult.failure;
+    }
+    try {
+      for (final span in spans) {
+        _printSpan(span);
+      }
+      return ExportResult.success;
+    } catch (error) {
+      OTelLog.error('ConsoleExporter: Export failed: $error');
+      return ExportResult.failure;
     }
   }
 
@@ -101,6 +116,6 @@ class ConsoleExporter extends SpanExporter {
 
   @override
   Future<void> shutdown() async {
-    // ConsoleExporter has no resources to clean up
+    _isShutdown = true;
   }
 }

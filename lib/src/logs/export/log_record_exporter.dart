@@ -23,6 +23,7 @@ abstract class LogRecordExporter {
   ///
   /// @param logRecords The batch of log records to export
   /// @return The result of the export operation
+  /// Return [ExportResult.failure] after shutdown.
   Future<ExportResult> export(List<ReadableLogRecord> logRecords);
 
   /// Forces the exporter to flush any pending log records.

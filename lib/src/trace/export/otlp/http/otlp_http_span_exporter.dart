@@ -10,6 +10,7 @@ import 'package:dartastic_opentelemetry_api/dartastic_opentelemetry_api.dart'
     show OTelLog;
 import 'package:http/http.dart' as http;
 
+import '../../../../../proto/collector/trace/v1/trace_service.pb.dart';
 import '../../../../export/otlp_http_exception.dart';
 import '../../../../export/otlp_http_protocol.dart';
 import '../../../../export/otlp_json.dart';
@@ -20,6 +21,7 @@ import '../../../span.dart';
 import '../../../span_logger.dart';
 import '../../span_exporter.dart';
 import '../span_transformer.dart';
+import '../trace_export_result.dart';
 import 'http_client_factory.dart';
 import 'otlp_http_span_exporter_config.dart';
 
@@ -35,7 +37,7 @@ class OtlpHttpSpanExporter implements SpanExporter {
   final OtlpHttpExporterConfig _config;
   bool _isShutdown = false;
   final Random _random = Random();
-  final List<Future<void>> _pendingExports = [];
+  final List<Future<ExportResult>> _pendingExports = [];
   late final http.Client _client;
 
   /// Creates a new OTLP HTTP span exporter with the specified configuration.
@@ -90,11 +92,7 @@ class OtlpHttpSpanExporter implements SpanExporter {
     return endpoint;
   }
 
-  Future<void> _tryExport(List<Span> spans) async {
-    if (_isShutdown) {
-      throw StateError('Exporter is shutdown');
-    }
-
+  Future<ExportResult> _tryExport(List<Span> spans) async {
     if (OTelLog.isLogSpans()) {
       logSpans(spans, 'Exporting spans via HTTP.');
     }
@@ -170,184 +168,93 @@ class OtlpHttpSpanExporter implements SpanExporter {
       });
     }
 
-    try {
-      final response = await _client
-          .post(Uri.parse(endpointUrl), headers: headers, body: bodyBytes)
-          .timeout(_config.timeout);
+    final response = await _client
+        .post(Uri.parse(endpointUrl), headers: headers, body: bodyBytes)
+        .timeout(_config.timeout);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw OtlpHttpException(
+        'Export request failed with status code ${response.statusCode}',
+        response.statusCode,
+      );
+    }
+    if (response.bodyBytes.isEmpty) return ExportResult.success;
 
-      if (response.statusCode >= 200 && response.statusCode < 300) {
-        if (OTelLog.isDebug()) {
-          OTelLog.debug(
-            'OtlpHttpSpanExporter: Export request completed successfully',
-          );
-        }
+    try {
+      final exportResponse = ExportTraceServiceResponse();
+      if (_config.protocol == OtlpHttpProtocol.httpJson) {
+        exportResponse.mergeFromProto3Json(
+          jsonDecode(utf8.decode(response.bodyBytes)),
+          ignoreUnknownFields: true,
+        );
       } else {
-        final errorMessage =
-            'OtlpHttpSpanExporter: Export request failed with status code ${response.statusCode}';
-        if (OTelLog.isError()) OTelLog.error(errorMessage);
-        throw OtlpHttpException(errorMessage, response.statusCode);
+        exportResponse.mergeFromBuffer(response.bodyBytes);
       }
-    } catch (e, stackTrace) {
-      if (OTelLog.isError()) {
-        OTelLog.error('OtlpHttpSpanExporter: Export request failed: $e');
-        OTelLog.error('Stack trace: $stackTrace');
-      }
-      rethrow;
+      return traceExportResult(exportResponse);
+    } catch (error) {
+      OTelLog.error('OtlpHttpSpanExporter: Invalid export response: $error');
+      return ExportResult.failure;
     }
   }
 
   @override
-  Future<void> export(List<Span> spans) async {
+  Future<ExportResult> export(List<Span> spans) async {
     if (_isShutdown) {
-      throw StateError('Exporter is shutdown');
+      OTelLog.warn('OtlpHttpSpanExporter: Cannot export after shutdown');
+      return ExportResult.failure;
     }
-
     if (spans.isEmpty) {
       if (OTelLog.isDebug()) {
         OTelLog.debug('OtlpHttpSpanExporter: No spans to export');
       }
-      return;
+      return ExportResult.success;
     }
 
     if (OTelLog.isDebug()) {
       OTelLog.debug(
-        'OtlpHttpSpanExporter: Beginning export of ${spans.length} spans',
-      );
+          'OtlpHttpSpanExporter: Beginning export of ${spans.length} spans');
     }
     final exportFuture = _export(spans);
-
-    // Track the pending export but don't throw if it fails during shutdown
     _pendingExports.add(exportFuture);
     try {
-      await exportFuture;
-      if (OTelLog.isDebug()) {
+      final result = await exportFuture;
+      if (result == ExportResult.success && OTelLog.isDebug()) {
         OTelLog.debug('OtlpHttpSpanExporter: Export completed successfully');
       }
-    } catch (e) {
-      if (_isShutdown &&
-          e is StateError &&
-          e.message.contains('shut down during')) {
-        // Gracefully handle the case where shutdown interrupted the export
-        if (OTelLog.isDebug()) {
-          OTelLog.debug(
-            'OtlpHttpSpanExporter: Export was interrupted by shutdown, suppressing error',
-          );
-        }
-      } else {
-        // Re-throw other errors
-        rethrow;
-      }
+      return result;
     } finally {
       _pendingExports.remove(exportFuture);
     }
   }
 
-  Future<void> _export(List<Span> spans) async {
-    if (_isShutdown) {
-      throw StateError('Exporter was shut down during export');
-    }
-
-    if (OTelLog.isDebug()) {
-      OTelLog.debug(
-        'OtlpHttpSpanExporter: Attempting to export ${spans.length} spans to ${_config.endpoint}',
-      );
-    }
-
-    var attempts = 0;
-    final maxAttempts = _config.maxRetries + 1; // Initial attempt + retries
-
-    while (attempts < maxAttempts) {
-      // Allow the export to continue even during shutdown, so we complete in-flight requests
-      final wasShutdownDuringRetry = _isShutdown;
-
-      try {
-        // Only check for shutdown on retry attempts to ensure in-progress exports can complete
-        if (wasShutdownDuringRetry && attempts > 0) {
+  Future<ExportResult> _export(List<Span> spans) async {
+    try {
+      for (var attempt = 0;; attempt++) {
+        try {
+          return await _tryExport(spans);
+        } catch (error) {
+          final retryable = error is! http.ClientException ||
+              (error is OtlpHttpException &&
+                  _retryableStatusCodes.contains(error.statusCode));
+          if (_isShutdown || !retryable || attempt >= _config.maxRetries) {
+            rethrow;
+          }
+          final delay = _calculateJitteredDelay(attempt);
           if (OTelLog.isDebug()) {
             OTelLog.debug(
-              'OtlpHttpSpanExporter: Export interrupted by shutdown',
-            );
+                'OtlpHttpSpanExporter: Retrying export after ${delay.inMilliseconds}ms');
           }
-          throw StateError('Exporter was shut down during export');
+          await Future<void>.delayed(delay);
+          if (_isShutdown) rethrow;
         }
-
-        await _tryExport(spans);
-        if (OTelLog.isDebug()) {
-          OTelLog.debug('OtlpHttpSpanExporter: Successfully exported spans');
-        }
-        return;
-      } on http.ClientException catch (e, stackTrace) {
-        if (OTelLog.isError()) {
-          OTelLog.error('OtlpHttpSpanExporter: HTTP error during export: $e');
-        }
-        if (OTelLog.isError()) OTelLog.error('Stack trace: $stackTrace');
-
-        // Check if the exporter was shut down while we were waiting
-        if (wasShutdownDuringRetry) {
-          if (OTelLog.isError()) {
-            OTelLog.error(
-              'OtlpHttpSpanExporter: Export interrupted by shutdown',
-            );
-          }
-          throw StateError('Exporter was shut down during export');
-        }
-
-        // Handle status code-based retries
-        final shouldRetry = e is OtlpHttpException &&
-            _retryableStatusCodes.contains(e.statusCode);
-
-        if (!shouldRetry) {
-          if (OTelLog.isError()) {
-            OTelLog.error(
-              'OtlpHttpSpanExporter: Non-retryable HTTP error, stopping retry attempts',
-            );
-          }
-          rethrow;
-        }
-
-        if (attempts >= maxAttempts - 1) {
-          if (OTelLog.isError()) {
-            OTelLog.error(
-              'OtlpHttpSpanExporter: Max attempts reached ($attempts out of $maxAttempts), giving up',
-            );
-          }
-          rethrow;
-        }
-
-        final delay = _calculateJitteredDelay(attempts);
-        if (OTelLog.isDebug()) {
-          OTelLog.debug(
-            'OtlpHttpSpanExporter: Retrying export after ${delay.inMilliseconds}ms...',
-          );
-        }
-        await Future<void>.delayed(delay);
-        attempts++;
-      } catch (e, stackTrace) {
-        if (OTelLog.isError()) {
-          OTelLog.error(
-            'OtlpHttpSpanExporter: Unexpected error during export: $e',
-          );
-        }
-        if (OTelLog.isError()) OTelLog.error('Stack trace: $stackTrace');
-
-        // Check if we should stop retrying due to shutdown
-        if (wasShutdownDuringRetry) {
-          throw StateError('Exporter was shut down during export');
-        }
-
-        if (attempts >= maxAttempts - 1) {
-          rethrow;
-        }
-
-        final delay = _calculateJitteredDelay(attempts);
-        if (OTelLog.isDebug()) {
-          OTelLog.debug(
-            'OtlpHttpSpanExporter: Retrying export after ${delay.inMilliseconds}ms...',
-          );
-        }
-        await Future<void>.delayed(delay);
-        attempts++;
       }
+    } catch (error) {
+      if (_isShutdown) {
+        OTelLog.warn(
+            'OtlpHttpSpanExporter: Export interrupted by shutdown: $error');
+      } else {
+        OTelLog.error('OtlpHttpSpanExporter: Export failed: $error');
+      }
+      return ExportResult.failure;
     }
   }
 
@@ -408,7 +315,7 @@ class OtlpHttpSpanExporter implements SpanExporter {
     _isShutdown = true;
 
     // Create a safe copy of pending exports to avoid concurrent modification
-    final pendingExportsCopy = List<Future<void>>.of(_pendingExports);
+    final pendingExportsCopy = List<Future<ExportResult>>.of(_pendingExports);
 
     // Wait for pending exports but don't start any new ones
     // Use a timeout to prevent hanging if exports take too long

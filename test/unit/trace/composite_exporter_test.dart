@@ -42,6 +42,18 @@ void main() {
       expect(exporter2.spans.first.name, equals('delegate-test'));
     });
 
+    test('a failed delegate does not prevent delivery to later exporters',
+        () async {
+      await exporter1.shutdown();
+      final composite = CompositeExporter([exporter1, exporter2]);
+      final span = OTel.tracer().startSpan('fan-out')..end();
+
+      expect(await composite.export([span]), ExportResult.failure);
+      expect(exporter1.spans, isEmpty);
+      expect(exporter2.spans, [span]);
+      await composite.shutdown();
+    });
+
     test('export with empty exporters list completes without error', () async {
       final composite = CompositeExporter([]);
       final tracer = OTel.tracer();
@@ -63,9 +75,9 @@ void main() {
 
       await composite.shutdown();
 
-      // After shutdown, exporters should reject new exports
-      await expectLater(() => exporter1.export([]), throwsA(isA<StateError>()));
-      await expectLater(() => exporter2.export([]), throwsA(isA<StateError>()));
+      final span = OTel.tracer().startSpan('late-span')..end();
+      expect(await exporter1.export([span]), ExportResult.failure);
+      expect(await exporter2.export([span]), ExportResult.failure);
     });
 
     test('export sends the same spans to each exporter', () async {
@@ -108,7 +120,7 @@ void main() {
     test('export with empty span list delegates to all exporters', () async {
       final composite = CompositeExporter([exporter1, exporter2]);
 
-      await composite.export([]);
+      expect(await composite.export([]), ExportResult.success);
 
       expect(exporter1.spans, isEmpty);
       expect(exporter2.spans, isEmpty);

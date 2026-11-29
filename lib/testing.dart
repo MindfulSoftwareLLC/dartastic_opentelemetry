@@ -101,11 +101,13 @@ class InMemorySpanExporter implements SpanExporter {
       _spans.where((s) => s.name.startsWith(prefix)).toList(growable: false);
 
   @override
-  Future<void> export(List<Span> spans) async {
+  Future<ExportResult> export(List<Span> spans) async {
     if (_isShutdown) {
-      throw StateError('InMemorySpanExporter is shutdown');
+      OTelLog.warn('InMemorySpanExporter: Cannot export after shutdown');
+      return ExportResult.failure;
     }
     _spans.addAll(spans);
+    return ExportResult.success;
   }
 
   @override

@@ -34,16 +34,11 @@ class TestFileExporter implements SpanExporter {
   }
 
   @override
-  Future<void> export(List<Span> spans) async {
+  Future<ExportResult> export(List<Span> spans) async {
     print('TestFileExporter: export called with ${spans.length} spans');
     if (_isShutdown) {
-      if (OTelLog.isDebug()) {
-        OTelLog.debug(
-          'TestFileExporter: Cannot export - exporter is shut down',
-        );
-      }
-      print('TestFileExporter: Cannot export - exporter is shut down');
-      throw StateError('Exporter is shutdown');
+      OTelLog.warn('TestFileExporter: Cannot export after shutdown');
+      return ExportResult.failure;
     }
 
     if (spans.isEmpty) {
@@ -51,7 +46,7 @@ class TestFileExporter implements SpanExporter {
         OTelLog.debug('TestFileExporter: No spans to export');
       }
       print('TestFileExporter: No spans to export');
-      return;
+      return ExportResult.success;
     }
 
     // Debug information about the spans
@@ -148,8 +143,9 @@ class TestFileExporter implements SpanExporter {
       }
       print('TestFileExporter: EXPORT ERROR: $e');
       print('TestFileExporter: STACK TRACE: $stackTrace');
-      rethrow;
+      return ExportResult.failure;
     }
+    return ExportResult.success;
   }
 
   @override

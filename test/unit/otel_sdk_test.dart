@@ -22,7 +22,7 @@ import '../testing_utils/in_memory_span_exporter.dart';
 /// An exporter that throws on export (to trigger inner catch in onEnd).
 class _ThrowingExportExporter implements SpanExporter {
   @override
-  Future<void> export(List<Span> spans) async {
+  Future<ExportResult> export(List<Span> spans) async {
     throw Exception('export fail');
   }
 
@@ -36,7 +36,7 @@ class _ThrowingExportExporter implements SpanExporter {
 /// An exporter whose shutdown and forceFlush throw exceptions.
 class _ErrorShutdownExporter implements SpanExporter {
   @override
-  Future<void> export(List<Span> spans) async {}
+  Future<ExportResult> export(List<Span> spans) async => ExportResult.success;
 
   @override
   Future<void> forceFlush() async {
@@ -53,7 +53,7 @@ class _ErrorShutdownExporter implements SpanExporter {
 /// outer catch block in onEnd.
 class _NonStandardThrowExporter implements SpanExporter {
   @override
-  Future<void> export(List<Span> spans) {
+  Future<ExportResult> export(List<Span> spans) {
     // Throw a non-Exception type to bypass the inner catch
     // ignore: only_throw_errors
     throw 'non-standard error';

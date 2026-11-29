@@ -57,11 +57,12 @@ class TestableConsoleExporter extends SpanExporter {
   final List<String> exportedOutput = [];
 
   @override
-  Future<void> export(List<Span> spans) async {
+  Future<ExportResult> export(List<Span> spans) async {
     for (final span in spans) {
       final output = _formatSpan(span);
       exportedOutput.add(output);
     }
+    return ExportResult.success;
   }
 
   String _formatSpan(Span span) {

@@ -436,16 +436,18 @@ void main() {
     // 17
     test('export after shutdown logs cannot-export message', () async {
       final logMessages = <String>[];
-      OTelLog.exportLogFunction = logMessages.add;
+      OTelLog.logFunction = logMessages.add;
       OTelLog.enableTraceLogging();
 
       final exporter = _createExporter(port);
       await exporter.shutdown();
 
-      await exporter.export(_createTestMetricData());
+      expect(await exporter.export(_createTestMetricData()), isFalse);
 
       expect(
-        logMessages.any((msg) => msg.contains('Cannot export after shutdown')),
+        logMessages.any((msg) =>
+            msg.contains('[WARN]') &&
+            msg.contains('Cannot export after shutdown')),
         isTrue,
         reason: 'Expected cannot-export-after-shutdown log message',
       );

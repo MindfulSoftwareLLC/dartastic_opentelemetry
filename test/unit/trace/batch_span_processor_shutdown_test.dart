@@ -26,11 +26,14 @@ import 'package:test/test.dart';
 class _RecordingSpanExporter implements SpanExporter {
   final List<Span> exported = [];
   bool _shutdown = false;
+  int exportCalls = 0;
 
   @override
-  Future<void> export(List<Span> spans) async {
-    if (_shutdown) return;
+  Future<ExportResult> export(List<Span> spans) async {
+    exportCalls++;
+    if (_shutdown) return ExportResult.failure;
     exported.addAll(spans);
+    return ExportResult.success;
   }
 
   @override
@@ -111,6 +114,30 @@ void main() {
         );
       },
     );
+
+    test('forceFlush stops draining after a reported export failure', () async {
+      final failedExporter = _RecordingSpanExporter();
+      await failedExporter.shutdown();
+      final processor = BatchSpanProcessor(
+        failedExporter,
+        const BatchSpanProcessorConfig(
+          scheduleDelay: Duration(minutes: 1),
+          maxExportBatchSize: 2,
+        ),
+      );
+      final provider = OTel.addTracerProvider('failed-drain-test');
+      provider.addSpanProcessor(processor);
+      final tracer = provider.getTracer('failed-drain-test');
+      addTearDown(provider.shutdown);
+      for (var i = 0; i < 6; i++) {
+        _emitSpan(tracer, 'span-$i');
+      }
+
+      await processor.forceFlush();
+
+      expect(failedExporter.exportCalls, 1);
+      expect(failedExporter.exported, isEmpty);
+    });
 
     test(
       'shutdown() drains a queue larger than maxExportBatchSize',

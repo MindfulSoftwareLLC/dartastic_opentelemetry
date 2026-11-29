@@ -10,7 +10,7 @@ import 'package:test/test.dart';
 
 class _ThrowingSpanExporter implements SpanExporter {
   @override
-  Future<void> export(List<Span> spans) async =>
+  Future<ExportResult> export(List<Span> spans) async =>
       throw StateError('export always fails');
 
   @override
