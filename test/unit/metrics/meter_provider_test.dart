@@ -152,5 +152,37 @@ void main() {
       // Verify provider is shutdown
       expect(meterProvider.isShutdown, isTrue);
     });
+
+    test('a MetricReader cannot be registered on a second MeterProvider',
+        () async {
+      final first = OTel.meterProvider();
+      final second = OTel.addMeterProvider('second');
+      final reader = PeriodicExportingMetricReader(
+        MemoryMetricExporter(),
+        interval: const Duration(hours: 1),
+      );
+
+      first.addMetricReader(reader);
+      second.addMetricReader(reader);
+
+      expect(reader.meterProvider, same(first));
+      expect(first.metricReaders, contains(reader));
+      expect(second.metricReaders, isNot(contains(reader)));
+
+      // Direct registration on another provider is refused too.
+      reader.registerMeterProvider(second);
+      expect(reader.meterProvider, same(first));
+
+      await reader.shutdown();
+    });
+
+    test('re-adding a MetricReader to the same MeterProvider is a no-op', () {
+      final provider = OTel.meterProvider();
+      final before = provider.metricReaders.length;
+      provider.addMetricReader(metricReader);
+      metricReader.registerMeterProvider(provider);
+      expect(provider.metricReaders.length, equals(before));
+      expect(metricReader.meterProvider, same(provider));
+    });
   });
 }

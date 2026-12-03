@@ -21,6 +21,13 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [1.1.0-beta.18-wip]
 
+### Fixed
+
+- A `MetricReader` can no longer be registered on more than one `MeterProvider`, which metrics/sdk.md makes a MUST NOT.
+  `MeterProvider.addMetricReader` and `MetricReader.registerMeterProvider` now refuse a reader that belongs to another
+  provider and log an error; adding it again to the same provider stays a no-op
+  ([#PR](https://github.com/MindfulSoftwareLLC/dartastic_opentelemetry/pull/PR)).
+
 ## [1.1.0-beta.17] - 2026-10-11
 
 The spec-compliance issues this release closes ([#106](https://github.com/MindfulSoftwareLLC/dartastic_opentelemetry/issues/106), 

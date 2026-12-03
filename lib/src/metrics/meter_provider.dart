@@ -132,8 +132,21 @@ class MeterProvider implements APIMeterProvider {
   /// They can be configured to collect metrics at different intervals and
   /// export them to different backends.
   ///
+  /// A reader already registered on another MeterProvider is refused and an
+  /// error is logged, because a MetricReader belongs to one MeterProvider.
+  ///
   /// @param reader The MetricReader to add
   void addMetricReader(MetricReader reader) {
+    final owner = reader.meterProvider;
+    if (owner != null && !identical(owner, this)) {
+      if (OTelLog.isError()) {
+        OTelLog.error(
+          'MeterProvider: MetricReader is already registered on another '
+          'MeterProvider and was not added',
+        );
+      }
+      return;
+    }
     if (!_metricReaders.contains(reader)) {
       _metricReaders.add(reader);
       reader.registerMeterProvider(this);

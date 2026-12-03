@@ -18,8 +18,20 @@ abstract class MetricReader {
 
   /// Register a MeterProvider with this reader.
   ///
-  /// This allows the reader to collect metrics from the provider.
+  /// This allows the reader to collect metrics from the provider. A reader
+  /// belongs to at most one MeterProvider: registering it on a different
+  /// provider is refused and logged, and registering it again on the same
+  /// provider does nothing.
   void registerMeterProvider(MeterProvider provider) {
+    if (_meterProvider != null && !identical(_meterProvider, provider)) {
+      if (OTelLog.isError()) {
+        OTelLog.error(
+          'MetricReader: already registered on another MeterProvider; '
+          'a MetricReader cannot be registered on more than one MeterProvider',
+        );
+      }
+      return;
+    }
     _meterProvider = provider;
   }
 
