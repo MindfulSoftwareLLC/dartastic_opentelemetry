@@ -204,22 +204,24 @@ class OnDemandMetricReader extends MetricReader {
 
   /// The exporter that receives collected metrics.
   final MetricExporter exporter;
-  bool _isShutdown = false;
 
   @override
   Future<MetricData> collect() async {
+    if (rejectIfShutdown('collect')) return MetricData.empty();
+    return _collect();
+  }
+
+  Future<MetricData> _collect() async {
     final mp = meterProvider;
-    if (mp == null || _isShutdown) {
-      return MetricData.empty();
-    }
+    if (mp == null) return MetricData.empty();
     final metrics = await mp.collectAllMetrics();
     return MetricData(resource: mp.resource, metrics: metrics);
   }
 
   @override
   Future<bool> forceFlush() async {
-    if (_isShutdown) return false;
-    final data = await collect();
+    if (rejectIfShutdown('forceFlush')) return false;
+    final data = await _collect();
     if (data.metrics.isNotEmpty) {
       await exporter.export(data);
     }
@@ -228,8 +230,7 @@ class OnDemandMetricReader extends MetricReader {
 
   @override
   Future<bool> shutdown() async {
-    if (_isShutdown) return true;
-    _isShutdown = true;
+    if (!markShutdown()) return false;
     return await exporter.shutdown();
   }
 }

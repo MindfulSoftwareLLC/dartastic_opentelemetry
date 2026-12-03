@@ -5,6 +5,7 @@ import 'dart:async';
 
 import 'package:dartastic_opentelemetry_api/dartastic_opentelemetry_api.dart'
     show OTelLog;
+import 'package:meta/meta.dart';
 
 import 'data/metric_data.dart';
 import 'meter_provider.dart';
@@ -25,6 +26,40 @@ abstract class MetricReader {
 
   /// Get the MeterProvider this reader is associated with.
   MeterProvider? get meterProvider => _meterProvider;
+
+  bool _isShutdown = false;
+
+  /// Whether [shutdown] has been called on this reader.
+  @protected
+  bool get isShutdown => _isShutdown;
+
+  /// Records that this reader is shutting down.
+  ///
+  /// Subclasses call this first in [shutdown]. It returns false, and logs a
+  /// warning, when the reader was already shut down; [shutdown] must then
+  /// return false without doing any work. The spec allows `Shutdown` only
+  /// once per reader.
+  @protected
+  bool markShutdown() {
+    if (_isShutdown) {
+      OTelLog.warn('$runtimeType: shutdown called more than once; ignoring.');
+      return false;
+    }
+    _isShutdown = true;
+    return true;
+  }
+
+  /// Returns true, and logs a warning, when this reader is shut down.
+  ///
+  /// Subclasses call this first in [collect] and [forceFlush] and return a
+  /// failure when it is true. The spec does not allow `Collect` after
+  /// `Shutdown`.
+  @protected
+  bool rejectIfShutdown(String operation) {
+    if (!_isShutdown) return false;
+    OTelLog.warn('$runtimeType: $operation called after shutdown; ignoring.');
+    return true;
+  }
 
   /// Collect metrics from the MeterProvider.
   ///
@@ -93,7 +128,7 @@ class PeriodicExportingMetricReader extends MetricReader {
 
     try {
       // Collect metrics
-      final data = await collect();
+      final data = await _collect();
 
       // Export metrics
       if (data.metrics.isNotEmpty) {
@@ -115,6 +150,13 @@ class PeriodicExportingMetricReader extends MetricReader {
 
   @override
   Future<MetricData> collect() async {
+    if (rejectIfShutdown('collect')) return MetricData.empty();
+    return _collect();
+  }
+
+  /// Collects without the shutdown check, so [shutdown] can run its final
+  /// collection after marking the reader shut down.
+  Future<MetricData> _collect() async {
     if (meterProvider == null) {
       if (OTelLog.isLogMetrics()) {
         OTelLog.logMetric(
@@ -142,6 +184,7 @@ class PeriodicExportingMetricReader extends MetricReader {
 
   @override
   Future<bool> forceFlush() async {
+    if (rejectIfShutdown('forceFlush')) return false;
     try {
       // Collect and export immediately
       await _collectAndExport();
@@ -154,6 +197,7 @@ class PeriodicExportingMetricReader extends MetricReader {
 
   @override
   Future<bool> shutdown() async {
+    if (!markShutdown()) return false;
     _timer?.cancel();
     _timer = null;
 
