@@ -249,23 +249,27 @@ void main() {
       expect(mockProcessor2.isShutdown, isFalse);
     });
 
-    test('getTracer throws when provider is shut down', () async {
-      // Shut down the provider
+    test('getTracer returns a no-op tracer when provider is shut down',
+        () async {
       await tracerProvider.shutdown();
 
-      // Trying to get a tracer should throw
-      expect(() => tracerProvider.getTracer('test-tracer'), throwsStateError);
+      final tracer = tracerProvider.getTracer('test-tracer');
+      expect(tracer.isEnabled(), isFalse);
+
+      // MockSpanProcessor.onStart throws, so this also proves the span
+      // never reaches a processor (and so is never exported).
+      final span = tracer.startSpan('after-shutdown');
+      expect(span.isRecording, isFalse);
+      expect(span.spanContext.traceFlags.isSampled, isFalse);
+      span.end();
     });
 
-    test('addSpanProcessor throws when provider is shut down', () async {
-      // Shut down the provider
+    test('addSpanProcessor is ignored when provider is shut down', () async {
       await tracerProvider.shutdown();
+      final before = tracerProvider.spanProcessors.length;
 
-      // Trying to add a processor should throw
-      expect(
-        () => tracerProvider.addSpanProcessor(MockSpanProcessor()),
-        throwsStateError,
-      );
+      tracerProvider.addSpanProcessor(MockSpanProcessor());
+      expect(tracerProvider.spanProcessors, hasLength(before));
     });
 
     test('resource can be set and retrieved', () {

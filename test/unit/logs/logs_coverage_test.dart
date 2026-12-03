@@ -275,7 +275,7 @@ void main() {
       );
     });
 
-    test('getLogger after shutdown throws StateError', () async {
+    test('getLogger after shutdown returns a no-op logger', () async {
       await OTel.initialize(
         serviceName: 'lp-getlogger-shutdown-test',
         detectPlatformResources: false,
@@ -285,13 +285,10 @@ void main() {
       final provider = OTel.loggerProvider();
       await provider.shutdown();
 
-      expect(
-        () => provider.getLogger('test-after-shutdown'),
-        throwsA(isA<StateError>()),
-      );
+      expect(provider.getLogger('test-after-shutdown').isEnabled(), isFalse);
     });
 
-    test('addLogRecordProcessor after shutdown throws StateError', () async {
+    test('addLogRecordProcessor after shutdown is ignored', () async {
       await OTel.initialize(
         serviceName: 'lp-addproc-shutdown-test',
         detectPlatformResources: false,
@@ -301,12 +298,11 @@ void main() {
       final provider = OTel.loggerProvider();
       await provider.shutdown();
 
-      expect(
-        () => provider.addLogRecordProcessor(
-          SimpleLogRecordProcessor(MemoryLogRecordExporter()),
-        ),
-        throwsA(isA<StateError>()),
+      final before = provider.logRecordProcessors.length;
+      provider.addLogRecordProcessor(
+        SimpleLogRecordProcessor(MemoryLogRecordExporter()),
       );
+      expect(provider.logRecordProcessors, hasLength(before));
     });
 
     test('forceFlush when shut down returns early', () async {
