@@ -100,27 +100,25 @@ void main() {
       expect(loggerProvider.logRecordProcessors.length, equals(2));
     });
 
-    test('LoggerProvider throws when getting logger after shutdown', () async {
+    test('LoggerProvider returns a no-op logger after shutdown', () async {
       final loggerProvider = OTel.loggerProvider();
       await loggerProvider.shutdown();
 
-      expect(
-        () => loggerProvider.getLogger('test-logger'),
-        throwsA(isA<StateError>()),
-      );
+      final logger = loggerProvider.getLogger('test-logger');
+      expect(logger.isEnabled(), isFalse);
+
+      logger.emit(body: 'after shutdown', severityNumber: Severity.INFO);
+      expect(memoryExporter.count, 0);
     });
 
-    test('LoggerProvider throws when adding processor after shutdown',
-        () async {
+    test('LoggerProvider ignores adding processor after shutdown', () async {
       final loggerProvider = OTel.loggerProvider();
       await loggerProvider.shutdown();
 
-      expect(
-        () => loggerProvider.addLogRecordProcessor(
-          SimpleLogRecordProcessor(MemoryLogRecordExporter()),
-        ),
-        throwsA(isA<StateError>()),
+      loggerProvider.addLogRecordProcessor(
+        SimpleLogRecordProcessor(MemoryLogRecordExporter()),
       );
+      expect(loggerProvider.logRecordProcessors, [processor]);
     });
 
     test('LoggerProvider shutdown calls processor shutdown', () async {

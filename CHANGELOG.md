@@ -140,6 +140,11 @@ ones are in `1.1.0-beta.17` under Changed.
 - The `dartastic_opentelemetry_api` dependency is pinned to the current rc (`>=1.0.0-rc.3 <1.0.0-rc.4`) so a new API
   prerelease cannot break a fresh `pub get`. Widen it only after the SDK is adapted
   ([#297](https://github.com/MindfulSoftwareLLC/dartastic_opentelemetry/pull/297)).
+- `TracerProvider.getTracer` and `LoggerProvider.getLogger` no longer throw a `StateError` after shutdown. They log a
+  warning and return a no-op tracer or logger, which trace/sdk.md and logs/sdk.md make a SHOULD. Spans from that tracer
+  never record and log records from that logger are dropped. `addSpanProcessor` and `addLogRecordProcessor` after
+  shutdown now log a warning and ignore the processor instead of throwing
+  ([#PR](https://github.com/MindfulSoftwareLLC/dartastic_opentelemetry/pull/PR)).
 
 ## [1.1.0-beta.15] - 2026-08-28
 

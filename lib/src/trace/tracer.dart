@@ -101,7 +101,7 @@ class Tracer implements APITracer {
 
   @override
   bool isEnabled({SpanKind? kind, Context? context}) =>
-      _enabled && _provider.hasSpanProcessors;
+      _enabled && !_provider.isShutdown && _provider.hasSpanProcessors;
 
   @override
   APISpan? get currentSpan => _delegate.currentSpan;
@@ -420,7 +420,9 @@ class Tracer implements APITracer {
     // The sampler owns the recording decision. A caller may pass
     // isRecording: false to force a non-recording span, but can never
     // resurrect a dropped one (spec: DROP => IsRecording will be false).
-    final recording = shouldRecord && (isRecording ?? true);
+    // A shut-down provider records nothing (no-op tracer after shutdown).
+    final recording =
+        !_provider.isShutdown && shouldRecord && (isRecording ?? true);
 
     // The SDK MUST NOT allow Sampled == true with IsRecording == false
     // (Trace SDK spec, Sampling — the combination causes gaps in the

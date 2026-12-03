@@ -125,12 +125,25 @@ class LoggerProvider implements APILoggerProvider {
       OTelLog.debug(
           'LoggerProvider: Getting logger with name: $name, version: $version, schemaUrl: $schemaUrl');
     }
-    if (isShutdown) {
-      throw StateError('LoggerProvider has been shut down');
-    }
-
     // Ensure resource is set before creating logger
     ensureResourceIsSet();
+
+    if (isShutdown) {
+      // Spec (Logs SDK, Shutdown): SDKs SHOULD return a valid no-op Logger
+      // after shutdown. A logger of a shut-down provider is never enabled,
+      // so its emit calls drop every record.
+      OTelLog.warn('LoggerProvider: getLogger("$name") called after shutdown. '
+          'Returning a no-op logger.');
+      return SDKLoggerCreate.create(
+        delegate: _delegate.getLogger(
+          name,
+          version: version,
+          schemaUrl: schemaUrl,
+          attributes: attributes,
+        ),
+        provider: this,
+      );
+    }
 
     final key = '$name:${version ?? ''}';
     return _loggers.putIfAbsent(
@@ -155,7 +168,9 @@ class LoggerProvider implements APILoggerProvider {
   /// @param processor The log record processor to add
   void addLogRecordProcessor(LogRecordProcessor processor) {
     if (isShutdown) {
-      throw StateError('LoggerProvider has been shut down');
+      OTelLog.warn('LoggerProvider: addLogRecordProcessor called after '
+          'shutdown. Ignoring ${processor.runtimeType}.');
+      return;
     }
     if (OTelLog.isDebug()) {
       OTelLog.debug(

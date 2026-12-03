@@ -173,12 +173,28 @@ class TracerProvider implements APITracerProvider {
         'TracerProvider: Getting tracer with name: $name, version: $version, schemaUrl: $schemaUrl',
       );
     }
-    if (isShutdown) {
-      throw StateError('TracerProvider has been shut down');
-    }
-
     // Ensure resource is set before creating tracer
     ensureResourceIsSet();
+
+    if (isShutdown) {
+      // Spec (Trace SDK, Shutdown): SDKs SHOULD return a valid no-op Tracer
+      // after shutdown. A tracer of a shut-down provider is disabled and
+      // creates only non-recording spans, so nothing reaches a processor.
+      OTelLog.warn(
+        'TracerProvider: getTracer("$name") called after shutdown. '
+        'Returning a no-op tracer.',
+      );
+      return SDKTracerCreate.create(
+        delegate: _delegate.getTracer(
+          name,
+          version: version,
+          schemaUrl: schemaUrl,
+          attributes: attributes,
+        ),
+        provider: this,
+        sampler: sampler,
+      ) as Tracer;
+    }
 
     final key = '$name:${version ?? ''}';
     return _tracers.putIfAbsent(
@@ -204,7 +220,11 @@ class TracerProvider implements APITracerProvider {
   /// @param processor The span processor to add
   void addSpanProcessor(SpanProcessor processor) {
     if (isShutdown) {
-      throw StateError('TracerProvider has been shut down');
+      OTelLog.warn(
+        'TracerProvider: addSpanProcessor called after shutdown. '
+        'Ignoring ${processor.runtimeType}.',
+      );
+      return;
     }
     if (OTelLog.isDebug()) {
       OTelLog.debug(
