@@ -132,4 +132,41 @@ void main() {
       expect(exporter.shutdowns, equals(1));
     });
   });
+  group('PeriodicExportingMetricReader after shutdown', () {
+    late _RecordingExporter exporter;
+    late PeriodicExportingMetricReader reader;
+
+    setUp(() async {
+      exporter = _RecordingExporter();
+      reader = PeriodicExportingMetricReader(
+        exporter,
+        interval: const Duration(hours: 1),
+      );
+      final provider = OTel.meterProvider();
+      reader.registerMeterProvider(provider);
+      provider
+          .getMeter(name: 'after-shutdown')
+          .createCounter<int>(name: 'c')
+          .add(1);
+      expect(await reader.shutdown(), isTrue);
+      expect(exporter.exports, equals(1));
+      expect(exporter.shutdowns, equals(1));
+    });
+
+    test('collect returns no data', () async {
+      expect((await reader.collect()).metrics, isEmpty);
+    });
+
+    test('forceFlush fails without touching the exporter', () async {
+      expect(await reader.forceFlush(), isFalse);
+      expect(exporter.exports, equals(1));
+      expect(exporter.flushes, equals(0));
+    });
+
+    test('a second shutdown fails and repeats no work', () async {
+      expect(await reader.shutdown(), isFalse);
+      expect(exporter.exports, equals(1));
+      expect(exporter.shutdowns, equals(1));
+    });
+  });
 }

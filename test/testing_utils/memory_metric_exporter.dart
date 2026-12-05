@@ -47,10 +47,8 @@ class MemoryMetricExporter implements MetricExporter {
 }
 
 /// A memory-based metric reader for testing purposes
-class MemoryMetricReader implements MetricReader {
+class MemoryMetricReader extends MetricReader {
   final MemoryMetricExporter _exporter;
-  MeterProvider? _meterProvider;
-  bool _isShutdown = false;
 
   // Constructor
   MemoryMetricReader({MemoryMetricExporter? exporter})
@@ -60,23 +58,21 @@ class MemoryMetricReader implements MetricReader {
   MemoryMetricExporter get exporter => _exporter;
 
   @override
-  MeterProvider? get meterProvider => _meterProvider;
-
-  @override
   Future<MetricData> collect() async {
-    if (_isShutdown || _meterProvider == null) {
+    final mp = meterProvider;
+    if (rejectIfShutdown('collect') || mp == null) {
       return MetricData.empty();
     }
 
     // Collect metrics from all instruments in the meter provider
-    final metrics = await _meterProvider!.collectAllMetrics();
+    final metrics = await mp.collectAllMetrics();
 
-    return MetricData(resource: _meterProvider!.resource, metrics: metrics);
+    return MetricData(resource: mp.resource, metrics: metrics);
   }
 
   @override
   Future<bool> forceFlush() async {
-    if (_isShutdown || _meterProvider == null) {
+    if (rejectIfShutdown('forceFlush') || meterProvider == null) {
       return false;
     }
 
@@ -93,13 +89,8 @@ class MemoryMetricReader implements MetricReader {
   }
 
   @override
-  void registerMeterProvider(MeterProvider meterProvider) {
-    _meterProvider = meterProvider;
-  }
-
-  @override
   Future<bool> shutdown() async {
-    _isShutdown = true;
+    if (!markShutdown()) return false;
     return await _exporter.shutdown();
   }
 }

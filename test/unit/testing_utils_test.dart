@@ -80,8 +80,10 @@ void main() {
       expect(await reader.forceFlush(), isTrue);
       expect(await reader.shutdown(), isTrue);
       expect(await reader.forceFlush(), isFalse);
-      expect(await reader.shutdown(), isTrue,
-          reason: 'second shutdown is a no-op success');
+      expect((await reader.collect()).metrics, isEmpty,
+          reason: 'collect after shutdown returns no data');
+      expect(await reader.shutdown(), isFalse,
+          reason: 'second shutdown is a no-op failure');
     });
   });
 
