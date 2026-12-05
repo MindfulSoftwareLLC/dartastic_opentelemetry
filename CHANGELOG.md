@@ -25,7 +25,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 - **BREAKING**: `MetricReader` gains the protected members `isShutdown`, `markShutdown()` and `rejectIfShutdown()`, so a
   class that `implements MetricReader` must now `extends MetricReader` instead
-  ([#PR](https://github.com/MindfulSoftwareLLC/dartastic_opentelemetry/pull/PR)).
+  ([#330](https://github.com/MindfulSoftwareLLC/dartastic_opentelemetry/pull/330)).
 
 ### Fixed
 
@@ -33,7 +33,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
   `Collect` after `Shutdown`). After `shutdown()`, `collect()` returns empty data, `forceFlush()` returns `false`
   without touching the exporter, and a repeat `shutdown()` returns `false` without a second final export. Each logs a
   warning. Applies to `PeriodicExportingMetricReader` and `OnDemandMetricReader`
-  ([#PR](https://github.com/MindfulSoftwareLLC/dartastic_opentelemetry/pull/PR)).
+  ([#330](https://github.com/MindfulSoftwareLLC/dartastic_opentelemetry/pull/330)).
 
 ## [1.1.0-beta.17] - 2026-10-11
 
